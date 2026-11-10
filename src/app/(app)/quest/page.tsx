@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/features/auth/auth-provider";
+import { PcLinkBadge } from "@/features/characters/components/pc-link-badge";
+import { useMyCharacter, usePcLinkedIds } from "@/features/characters/data";
 import { useEntitiesByType } from "@/features/entities/data";
 import { QuestBoardCard } from "@/features/entities/components/quest-board-card";
 import { QuickCreateDialog } from "@/features/entities/components/quick-create-dialog";
@@ -47,15 +49,21 @@ export default function QuestsPage() {
     );
   }, [quests, search]);
 
+  // Le imprese del PG attivo vengono prima in ogni sezione (D-19, D-22).
+  const { data: myPc } = useMyCharacter();
+  const linked = usePcLinkedIds(myPc?.id);
+
   const groups = useMemo(
     () =>
       STATUS_GROUPS.map((group) => ({
         ...group,
-        items: filtered.filter((quest) =>
-          group.values.includes(String(quest.fields.status ?? "AVAILABLE"))
-        ),
+        items: filtered
+          .filter((quest) =>
+            group.values.includes(String(quest.fields.status ?? "AVAILABLE"))
+          )
+          .sort((a, b) => Number(linked.has(b.id)) - Number(linked.has(a.id))),
       })).filter((group) => group.items.length > 0),
-    [filtered]
+    [filtered, linked]
   );
 
   return (
@@ -135,7 +143,15 @@ export default function QuestsPage() {
               />
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 {group.items.map((quest) => (
-                  <QuestBoardCard key={quest.id} entity={quest} />
+                  <QuestBoardCard
+                    key={quest.id}
+                    entity={quest}
+                    badge={
+                      myPc && linked.has(quest.id) ? (
+                        <PcLinkBadge name={myPc.name} />
+                      ) : undefined
+                    }
+                  />
                 ))}
               </div>
             </section>

@@ -3,6 +3,8 @@
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   BookOpen,
+  Check,
+  ChevronsUpDown,
   Flame,
   Gauge,
   Heart,
@@ -19,7 +21,17 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import type { Entity } from "@/types/entities";
 
 import { CONDITION_KIND_STYLES, formatModifier } from "../constants";
 import { useCodex } from "./codex-context";
@@ -53,12 +65,106 @@ export function isTableTab(value: string | null): value is TableTab {
   return TABLE_TABS.some((tab) => tab.id === value);
 }
 
+export interface CharacterSwitch {
+  characters: Entity[];
+  onSwitch: (id: string) => void;
+}
+
+function portraitOf(entity: Entity): string {
+  return entity.sheet?.tokenUrl || entity.imageUrl || "";
+}
+
+/**
+ * Identità del personaggio nella testata (D-20): ritratto compatto, nome,
+ * classi. Non ruba spazio operativo: sta sulla stessa riga dei PF.
+ * Chi ha più PG li cambia da qui, e il contesto resta sempre leggibile.
+ */
+function TableIdentity({
+  saving,
+  switchable,
+}: {
+  saving: boolean;
+  switchable?: CharacterSwitch;
+}) {
+  const { entity, sheet, isOwner, isMaster } = useCodex();
+  const portrait = sheet.tokenUrl || entity.imageUrl;
+  const classes = sheet.classes
+    .filter((entry) => entry.className)
+    .map((entry) => `${entry.className} ${entry.level}`)
+    .join(" · ");
+  const subtitle = classes || String(entity.fields.race ?? "");
+  const others = switchable && switchable.characters.length > 1 ? switchable : null;
+
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <Avatar className="size-11 shrink-0 border border-hairline-strong">
+        {portrait && <AvatarImage src={portrait} alt="" className="object-cover" />}
+        <AvatarFallback className="bg-surface-3 font-heading text-base text-foreground/80">
+          {entity.name.charAt(0).toUpperCase()}
+        </AvatarFallback>
+      </Avatar>
+      <div className="min-w-0">
+        <p className="text-[11px] font-semibold tracking-[0.18em] text-muted-foreground uppercase">
+          {!isOwner && isMaster ? "Vista del Master" : "Al tavolo"}
+          {saving && (
+            <span className="font-normal tracking-normal normal-case"> · salvataggio…</span>
+          )}
+        </p>
+        <div className="flex min-w-0 items-center gap-1">
+          <h1 className="truncate font-heading text-xl font-bold tracking-wider text-foreground sm:text-2xl">
+            {entity.name}
+          </h1>
+          {others && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label="Cambia personaggio"
+                className="grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none"
+              >
+                <ChevronsUpDown aria-hidden className="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64">
+                <DropdownMenuLabel>I tuoi personaggi</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {others.characters.map((character) => {
+                  const current = character.id === entity.id;
+                  return (
+                    <DropdownMenuItem
+                      key={character.id}
+                      onSelect={() => !current && others.onSwitch(character.id)}
+                      className="gap-2.5"
+                    >
+                      <Avatar className="size-7 border border-hairline">
+                        {portraitOf(character) && (
+                          <AvatarImage src={portraitOf(character)} alt="" className="object-cover" />
+                        )}
+                        <AvatarFallback className="bg-surface-3 text-xs">
+                          {character.name.charAt(0).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                      <span className="min-w-0 flex-1 truncate">{character.name}</span>
+                      {current && <Check aria-label="Attivo" className="size-4 text-gold" />}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+        {subtitle && (
+          <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function CombatScreen({
   tab,
   onTabChange,
   stickyClassName = "top-0",
   exit,
   footer,
+  switchable,
 }: {
   tab: TableTab;
   onTabChange: (tab: TableTab) => void;
@@ -68,9 +174,11 @@ export function CombatScreen({
   exit?: React.ReactNode;
   /** Contesto della campagna sotto la scheda attiva (quest in corso). */
   footer?: React.ReactNode;
+  /** PG dell'utente fra cui scegliere (il selettore compare se ≥ 2). */
+  switchable?: CharacterSwitch;
 }) {
   const reduce = useReducedMotion();
-  const { entity, sheet, patchSheet, saving, undo, undoLabel } = useCodex();
+  const { sheet, patchSheet, saving, undo, undoLabel } = useCodex();
   const { currentHp, maxHp, tempHp } = sheet;
 
   const [damage, setDamage] = useState("");
@@ -145,21 +253,8 @@ export function CombatScreen({
           stickyClassName
         )}
       >
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 pt-3 sm:px-6">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold tracking-[0.18em] text-muted-foreground uppercase">
-              Al tavolo
-              {saving && (
-                <span className="font-normal tracking-normal normal-case">
-                  {" "}
-                  · salvataggio…
-                </span>
-              )}
-            </p>
-            <h1 className="mt-0.5 truncate font-heading text-xl font-bold tracking-wider text-foreground sm:text-2xl">
-              {entity.name}
-            </h1>
-          </div>
+        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 pt-3 sm:px-6 md:max-w-5xl">
+          <TableIdentity saving={saving} switchable={switchable} />
 
           {/* PF compatti sempre visibili: un tocco riporta agli inserti */}
           <button
@@ -194,7 +289,7 @@ export function CombatScreen({
         <div
           role="tablist"
           aria-label="Sezioni della vista da tavolo"
-          className="mx-auto flex w-full max-w-3xl gap-1 px-3 pb-2 sm:px-5"
+          className="mx-auto flex w-full max-w-3xl gap-1 px-3 pb-2 sm:px-5 md:max-w-5xl"
         >
           {TABLE_TABS.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
@@ -235,7 +330,9 @@ export function CombatScreen({
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-3xl space-y-4 py-4 sm:py-6">
+      {/* Telefono: una colonna. Tablet e desktop (D-23): PF a sinistra,
+          sempre a portata di pollice; schede e contesto a destra. */}
+      <div className="mx-auto w-full max-w-3xl space-y-4 py-4 sm:py-6 md:grid md:max-w-5xl md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] md:items-start md:gap-5 md:space-y-0">
         {/* ════ Punti ferita ════ */}
         <section
           id="combat-hp"
@@ -321,7 +418,8 @@ export function CombatScreen({
           )}
 
           {/* ── I due inserti: Danno e Cura ── */}
-          <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          {/* Nella colonna stretta (md+) i due inserti si impilano */}
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 md:grid-cols-1">
             <Insert
               tone="damage"
               label="Danno subìto"
@@ -372,27 +470,29 @@ export function CombatScreen({
           </div>
         </section>
 
-        {/* ════ Scheda attiva ════ */}
-        <div
-          role="tabpanel"
-          id="table-tabpanel"
-          aria-labelledby={`table-tab-${tab}`}
-          className="scroll-mt-48"
-        >
-          <motion.div
-            key={tab}
-            initial={reduce ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18, ease: [0.2, 0.7, 0.2, 1] }}
+        <div className="space-y-4">
+          {/* ════ Scheda attiva ════ */}
+          <div
+            role="tabpanel"
+            id="table-tabpanel"
+            aria-labelledby={`table-tab-${tab}`}
+            className="scroll-mt-48"
           >
-            {tab === "arsenal" && <ArsenalTab />}
-            {tab === "magic" && <MagicTab />}
-            {tab === "stats" && <StatsTab />}
-            {tab === "status" && <StatusTab />}
-          </motion.div>
-        </div>
+            <motion.div
+              key={tab}
+              initial={reduce ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, ease: [0.2, 0.7, 0.2, 1] }}
+            >
+              {tab === "arsenal" && <ArsenalTab />}
+              {tab === "magic" && <MagicTab />}
+              {tab === "stats" && <StatsTab />}
+              {tab === "status" && <StatusTab />}
+            </motion.div>
+          </div>
 
-        {footer}
+          {footer}
+        </div>
       </div>
     </div>
   );
@@ -408,7 +508,7 @@ function DefenseStrip({ onConditions }: { onConditions: () => void }) {
   ];
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl items-center gap-1.5 overflow-x-auto px-4 py-2 sm:px-6">
+    <div className="mx-auto flex w-full max-w-3xl items-center gap-1.5 overflow-x-auto px-4 py-2 sm:px-6 md:max-w-5xl">
       {chips.map(({ icon: Icon, label, value }) => (
         <span
           key={label}

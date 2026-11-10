@@ -36,7 +36,14 @@ const QUEST_STATUS_ACCENT: Record<string, string> = {
  * d'occhio (colore/icona), gerarchia chiara nome → obiettivi → ricompensa →
  * tag. Tematizzata per stato. Pensata per la pagina /quest.
  */
-export function QuestBoardCard({ entity }: { entity: Entity }) {
+export function QuestBoardCard({
+  entity,
+  badge,
+}: {
+  entity: Entity;
+  /** Segnale contestuale in alto a sinistra (es. "Il tuo PG"). */
+  badge?: React.ReactNode;
+}) {
   const { isMaster } = useAuth();
   const status = String(entity.fields.status ?? "AVAILABLE");
   const statusLabel =
@@ -105,6 +112,8 @@ export function QuestBoardCard({ entity }: { entity: Entity }) {
         status={status}
         className="pointer-events-none absolute -top-3 -right-3 z-0 size-28 opacity-[0.12]"
       />
+
+      {badge && <span className="absolute top-3 left-3 z-20">{badge}</span>}
 
       {/* Indicatore nascosta/bloccata (solo Master) */}
       {isMaster && isHiddenFromPlayers(entity) && (

@@ -9,6 +9,7 @@ import {
   setDoc,
   where,
 } from "firebase/firestore";
+import { useMemo, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 
 import { useAuth } from "@/features/auth/auth-provider";
@@ -17,6 +18,7 @@ import {
   RELATIONS_KEY,
   entityService,
   useEntitiesByType,
+  useRelations,
   type EntityInput,
 } from "@/features/entities/data";
 import { COLLECTIONS } from "@/lib/constants";
@@ -432,10 +434,76 @@ export function useMyCharacters() {
   });
 }
 
-/** Il PC dell'utente corrente (uno per account); null se non esiste. */
+/* ── PG attivo (D-20) ──────────────────────────────────────────
+ * Chi ha più personaggi ne sceglie uno: topbar, Area Personale, Party e
+ * /pg seguono tutti lo stesso. La scelta resta sul dispositivo (nessun
+ * campo nello schema, nessun legame con una "campagna"). */
+
+const ACTIVE_PC_EVENT = "amberland:active-pc";
+
+function activePcKey(uid: string) {
+  return `amberland:active-pc:${uid}`;
+}
+
+function readActivePcId(uid: string | undefined): string | null {
+  if (!uid) return null;
+  try {
+    return localStorage.getItem(activePcKey(uid));
+  } catch {
+    return null;
+  }
+}
+
+function subscribeActivePc(onChange: () => void) {
+  window.addEventListener(ACTIVE_PC_EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(ACTIVE_PC_EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+/** Rende attivo un PG dell'utente (o azzera la scelta con null). */
+export function setActiveCharacterId(uid: string, id: string | null) {
+  try {
+    if (id) localStorage.setItem(activePcKey(uid), id);
+    else localStorage.removeItem(activePcKey(uid));
+  } catch {
+    /* storage non disponibile: la scelta vale finché la pagina resta aperta */
+  }
+  window.dispatchEvent(new Event(ACTIVE_PC_EVENT));
+}
+
+/**
+ * Il PG attivo dell'utente corrente: quello scelto, altrimenti il primo.
+ * null se non ne ha. `all` elenca tutti i suoi PG.
+ */
 export function useMyCharacter() {
+  const { user } = useAuth();
   const result = useMyCharacters();
-  return { ...result, data: result.data?.[0] ?? null };
+  const activeId = useSyncExternalStore(
+    subscribeActivePc,
+    () => readActivePcId(user?.uid),
+    () => null
+  );
+  const list = result.data ?? [];
+  const active = list.find((entity) => entity.id === activeId) ?? list[0] ?? null;
+  return { ...result, data: active, all: list };
+}
+
+/**
+ * Id delle entità collegate (relazioni) a un personaggio: è lo schema unico
+ * con cui le liste mettono in cima ciò che riguarda il PG (D-19, D-22).
+ */
+export function usePcLinkedIds(characterId: string | undefined): Set<string> {
+  const { data } = useRelations(characterId);
+  return useMemo(() => {
+    const ids = new Set<string>();
+    for (const relation of data ?? []) {
+      ids.add(relation.aId === characterId ? relation.bId : relation.aId);
+    }
+    return ids;
+  }, [data, characterId]);
 }
 
 /* ------------------------------------------------------------------ */

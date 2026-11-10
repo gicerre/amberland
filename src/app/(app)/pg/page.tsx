@@ -3,7 +3,7 @@
 import { ChevronRight, ScrollText, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback } from "react";
+import { Suspense, useCallback, useEffect } from "react";
 
 import { EmptyState } from "@/components/shared/empty-state";
 import { Button } from "@/components/ui/button";
@@ -15,8 +15,13 @@ import {
   isTableTab,
   type TableTab,
 } from "@/features/characters/codex/combat-mode";
+import { PcLinkBadge } from "@/features/characters/components/pc-link-badge";
 import { usePcCreation } from "@/features/characters/components/pc-creation-gate";
-import { useMyCharacters } from "@/features/characters/data";
+import {
+  setActiveCharacterId,
+  useMyCharacter,
+  usePcLinkedIds,
+} from "@/features/characters/data";
 import { QuestStatusIcon } from "@/features/entities/components/quest-status-icon";
 import {
   useEntitiesByType,
@@ -43,14 +48,23 @@ function MyCharacterTable() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const { isMaster } = useAuth();
+  const { isMaster, user } = useAuth();
   const pcCreation = usePcCreation();
   const raw = params.get("t");
   const tab: TableTab = isTableTab(raw) ? raw : "arsenal";
 
-  const { data: mine, isLoading: mineLoading } = useMyCharacters();
+  // Senza ?pg si apre il PG attivo (lo stesso di topbar e Area Personale).
+  const { data: active, all: mine, isLoading: mineLoading } = useMyCharacter();
   const requested = params.get("pg");
-  const targetId = requested ?? mine?.[0]?.id;
+  const targetId = requested ?? active?.id;
+
+  // Aprire un proprio PG con ?pg lo rende quello attivo ovunque (D-20).
+  const requestedIsMine = Boolean(requested && mine.some((pc) => pc.id === requested));
+  useEffect(() => {
+    if (user && requested && requestedIsMine && requested !== active?.id) {
+      setActiveCharacterId(user.uid, requested);
+    }
+  }, [user, requested, requestedIsMine, active?.id]);
   // La query della singola entità è quella che il Codex aggiorna in modo
   // ottimistico: i PF cambiano sullo schermo nell'istante del tocco.
   const { data: entity, isLoading } = useEntity(targetId);
@@ -75,6 +89,7 @@ function MyCharacterTable() {
     (isMaster && isNpc && privateLoading);
   if (loading) return <TableSkeleton />;
 
+  const isOwnPc = Boolean(entity && mine.some((pc) => pc.id === entity.id));
   const hasSheet =
     entity?.type === "character" &&
     (isNpc ? Boolean(privateData?.reservedSheet) : Boolean(entity.sheet));
@@ -116,16 +131,48 @@ function MyCharacterTable() {
             </Link>
           </Button>
         }
-        footer={<ActiveQuests />}
+        footer={
+          <ActiveQuests
+            characterId={entity.id}
+            characterName={entity.name}
+            own={isOwnPc}
+          />
+        }
+        switchable={
+          isOwnPc
+            ? {
+                characters: mine,
+                onSwitch: (id) => {
+                  const query = new URLSearchParams(params.toString());
+                  query.set("pg", id);
+                  router.replace(`${pathname}?${query.toString()}`, { scroll: false });
+                },
+              }
+            : undefined
+        }
       />
     </CodexProvider>
   );
 }
 
-/** "Adesso" (D-16): le quest in corso, a un tocco. Niente lavoro per il Master. */
-function ActiveQuests() {
+/**
+ * "Adesso" (D-16): le quest in corso, a un tocco. Quelle collegate al PG
+ * vengono prima, con lo stesso segnale usato nell'Albo (D-19, D-22).
+ */
+function ActiveQuests({
+  characterId,
+  characterName,
+  own,
+}: {
+  characterId: string;
+  characterName: string;
+  own: boolean;
+}) {
   const { data: quests, isLoading } = useEntitiesByType("quest");
-  const active = (quests ?? []).filter((quest) => quest.fields.status === "ACTIVE");
+  const linked = usePcLinkedIds(characterId);
+  const active = (quests ?? [])
+    .filter((quest) => quest.fields.status === "ACTIVE")
+    .sort((a, b) => Number(linked.has(b.id)) - Number(linked.has(a.id)));
 
   if (isLoading || active.length === 0) return null;
 
@@ -148,6 +195,7 @@ function ActiveQuests() {
               <span className="min-w-0 flex-1 truncate text-sm text-foreground">
                 {quest.name}
               </span>
+              {linked.has(quest.id) && <PcLinkBadge name={characterName} own={own} />}
               <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             </Link>
           </li>

@@ -376,6 +376,43 @@ Nessun PG reale è stato modificato.
   una finestra di pochi ms; i salvataggi della scheda in generale sono
   "ultimo che scrive vince" (comportamento preesistente, non peggiorato).
 
+### Blocco 2 — D-19 giocatore (10 nov 2026)
+
+**Fatto**
+- **PG attivo unico** (D-20): `useMyCharacter()` restituisce il PG scelto
+  (salvato sul dispositivo, di default il primo) e `all` con tutti i PG.
+  Topbar, Area Personale, Party e `/pg` seguono lo stesso PG. Aprire un
+  proprio PG con `?pg=` lo rende attivo. Nessun campo nuovo nello schema e
+  nessun legame con una "campagna".
+- **Identità in `/pg`** (D-20): ritratto compatto, nome e classi nella
+  testata, sulla stessa riga dei PF (nessuna hero che ruba spazio). Con
+  più PG, un pulsante "Cambia personaggio" accanto al nome. Se il Master
+  guarda il PG di un altro, l'occhiello dice "Vista del Master".
+- **Tablet e desktop** (D-23): da 768 px `/pg` passa a due colonne, PF e
+  inserti a sinistra, schede e quest a destra (gli inserti si impilano).
+- **Viste centrate sul PG** con **un solo schema** (D-22): le entità
+  collegate al PG dalle relazioni (`usePcLinkedIds`) vanno in cima, con
+  un unico badge (`PcLinkBadge`: "Il tuo PG", o il nome del personaggio
+  nella vista del Master). Applicato alle quest in corso di `/pg` e
+  all'Albo delle Imprese. Il Party evidenzia tutti i PG dell'utente.
+- **Bug di `Button` (anche su `main`)**: nel ramo ghost/link/`asChild` i
+  figli non venivano passati; quei pulsanti uscivano vuoti o invisibili
+  (lente di ricerca mobile, "Scheda" in `/pg`, "Vai al Party", "Vista
+  rete", "+ Risorsa"…). Corretto qui; su `main` serve un hotfix.
+
+**Verificato nell'app**: identità e "Vista del Master"; due colonne a
+1568 px e a 820 px, una colonna a 390 px; badge e ordinamento delle quest
+con una relazione temporanea PNG di prova ↔ quest (poi rimossa); pulsanti
+ripristinati su Party, Albo, Codex, Atlante.
+
+**Non verificato**: selettore fra più PG e PG attivo condiviso (serve un
+account con almeno due PG; l'account di prova è Master senza PG). Badge
+nell'Albo per un giocatore (stesso codice di `/pg`, verificato lì).
+
+**Rimandato, stesso schema**: Cronache ("dove compare il mio PG") e
+Atlante (luoghi collegati in cima). Si fanno con `usePcLinkedIds` +
+`PcLinkBadge`, senza logiche nuove.
+
 ---
 
 ## Prossimi passi proposti (dopo il confronto)
