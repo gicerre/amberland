@@ -128,7 +128,6 @@ export default function HomePage() {
           className="lg:col-span-2"
           icon={<CrossArmyIcon className="size-20" />}
           title="Imprese in corso"
-          backgroundImage="/images/texture_boxes.webp"
         >
           {isLoading ? (
             <WidgetSkeleton rows={3} />
@@ -166,7 +165,6 @@ export default function HomePage() {
         <HomePanel
           icon={<FlameIcon className="size-20" />}
           title="Ultime cronache"
-          backgroundImage="/images/texture_boxes.webp"
         >
           {isLoading ? (
             <WidgetSkeleton rows={4} />
@@ -258,13 +256,11 @@ function HomePanel({
   title,
   children,
   className,
-  backgroundImage,
 }: {
   icon: React.ReactNode;
   title: string;
   children: React.ReactNode;
   className?: string;
-  backgroundImage?: string;
 }) {
   return (
     <section
@@ -273,18 +269,6 @@ function HomePanel({
         className
       )}
     >
-      {/* Artwork opzionale sotto uno scrim pieno: mai testo sulla texture */}
-      {backgroundImage && (
-        <>
-          <div
-            aria-hidden
-            className="absolute inset-0 bg-cover bg-center opacity-25"
-            style={{ backgroundImage: `url(${backgroundImage})` }}
-          />
-          <div aria-hidden className="absolute inset-0 bg-gradient-to-b from-surface-1/70 via-surface-1/85 to-surface-1" />
-        </>
-      )}
-
       <div className="relative">
         <header className="flex items-center gap-2 mb-4">
           <span className="text-gold">{icon}</span>

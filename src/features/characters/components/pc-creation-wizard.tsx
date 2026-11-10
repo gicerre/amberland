@@ -116,8 +116,11 @@ const EMPTY: DraftState = {
  */
 export function PcCreationWizard({
   onCreated,
+  onSkip,
 }: {
   onCreated: (id: string) => void;
+  /** Rimanda la creazione: l'app resta consultabile (D-17, U-17). */
+  onSkip?: () => void;
 }) {
   const { user, profile } = useAuth();
   const { create } = useEntityMutations();
@@ -260,6 +263,15 @@ export function PcCreationWizard({
             Un passo alla volta, dai vita al personaggio che ti accompagnerà ad
             Amberland.
           </p>
+          {onSkip && (
+            <button
+              type="button"
+              onClick={onSkip}
+              className="mt-2 min-h-11 px-3 text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none"
+            >
+              Prima voglio esplorare Amberland
+            </button>
+          )}
         </div>
 
         <Stepper current={step} onJump={(s) => s <= step && set("step", s)} />

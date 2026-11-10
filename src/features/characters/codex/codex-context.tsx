@@ -77,6 +77,25 @@ export type SheetPatch =
   | Partial<CharacterSheet>
   | ((current: CharacterSheet) => Partial<CharacterSheet>);
 
+export interface PatchOptions {
+  history?: CharacterHistoryEntry;
+  /**
+   * Rende la modifica annullabile: l'etichetta compare nel toast
+   * "Annulla" ("Slot di 3° speso"). Si salvano i valori precedenti dei
+   * soli campi toccati, così l'annullamento non tocca il resto.
+   */
+  undo?: string;
+}
+
+interface UndoStep {
+  label: string;
+  restore: Partial<CharacterSheet>;
+}
+
+/** Oltre questo numero i passi più vecchi si perdono (sessione di gioco). */
+const UNDO_LIMIT = 30;
+const UNDO_TOAST_ID = "codex-undo";
+
 interface CodexContextValue {
   entity: Entity;
   /** Scheda normalizzata (mai undefined nei campi nuovi). */
@@ -94,10 +113,11 @@ interface CodexContextValue {
    * funzione che riceve la scheda più recente: serve quando il nuovo valore
    * dipende dal precedente (danno/cura ripetuti in rapida successione).
    */
-  patchSheet: (
-    patch: SheetPatch,
-    options?: { history?: CharacterHistoryEntry }
-  ) => void;
+  patchSheet: (patch: SheetPatch, options?: PatchOptions) => void;
+  /** Annulla l'ultima modifica registrata con `undo` (D-14). */
+  undo: () => void;
+  /** Etichetta della modifica che `undo` annullerebbe (null = nulla). */
+  undoLabel: string | null;
   /** Patch dei fields dell'entità (razza, allineamento…). */
   patchFields: (fields: Record<string, FieldValue>) => void;
   /**
@@ -295,11 +315,13 @@ export function CodexProvider({
     if (!save.isPending) latestSheetRef.current = sheet;
   }, [sheet, save.isPending]);
 
+  // Pila di annullamento: vive col provider (una per personaggio aperto).
+  const undoStackRef = useRef<UndoStep[]>([]);
+  const [undoLabel, setUndoLabel] = useState<string | null>(null);
+  const undoRef = useRef<() => void>(() => undefined);
+
   const patchSheet = useCallback(
-    (
-      patchOrUpdater: SheetPatch,
-      options?: { history?: CharacterHistoryEntry }
-    ) => {
+    (patchOrUpdater: SheetPatch, options?: PatchOptions) => {
       if (!canEdit) return;
       // Si fonde sull'ultima scheda "promessa" (non su quella dell'ultimo
       // render): due modifiche rapide su campi diversi non si sovrascrivono.
@@ -310,6 +332,21 @@ export function CodexProvider({
           : patchOrUpdater;
       const nextSheet: CharacterSheet = { ...base, ...patch };
       latestSheetRef.current = nextSheet;
+
+      if (options?.undo) {
+        const restore = Object.fromEntries(
+          Object.keys(patch).map((key) => [key, base[key as keyof CharacterSheet]])
+        ) as Partial<CharacterSheet>;
+        const stack = undoStackRef.current;
+        stack.push({ label: options.undo, restore });
+        if (stack.length > UNDO_LIMIT) stack.shift();
+        setUndoLabel(options.undo);
+        toast(options.undo, {
+          id: UNDO_TOAST_ID,
+          duration: 5000,
+          action: { label: "Annulla", onClick: () => undoRef.current() },
+        });
+      }
       const payload: SavePayload = { sheet: nextSheet };
       let celebrateLevel = 0;
 
@@ -351,6 +388,16 @@ export function CodexProvider({
     },
     [canEdit, entity, saveMutate, triggerCelebration]
   );
+
+  const undo = useCallback(() => {
+    const step = undoStackRef.current.pop();
+    const stack = undoStackRef.current;
+    setUndoLabel(stack.length > 0 ? stack[stack.length - 1].label : null);
+    if (!step) return;
+    patchSheet(step.restore);
+    toast(`Annullato: ${step.label}`, { id: UNDO_TOAST_ID, duration: 2500 });
+  }, [patchSheet]);
+  undoRef.current = undo;
 
   const patchFields = useCallback(
     (fields: Record<string, FieldValue>) => {
@@ -535,6 +582,8 @@ export function CodexProvider({
       canEdit,
       saving: save.isPending,
       patchSheet,
+      undo,
+      undoLabel,
       patchFields,
       items,
       place,
@@ -565,6 +614,8 @@ export function CodexProvider({
       canEdit,
       save.isPending,
       patchSheet,
+      undo,
+      undoLabel,
       patchFields,
       inspect,
       inspectorTarget,

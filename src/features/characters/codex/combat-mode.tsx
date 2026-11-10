@@ -14,18 +14,11 @@ import {
   Swords,
   Undo2,
   Wand2,
-  X,
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
 import { CONDITION_KIND_STYLES, formatModifier } from "../constants";
@@ -42,10 +35,9 @@ import { damagePatch, healPatch, toAmount } from "./derive";
  * Magia, Prove (caratteristiche, TS, abilità), Stato (risorse,
  * condizioni, ispirazione).
  *
- * Ogni azione viene SALVATA SUBITO sul personaggio (nessuna bozza).
- * Lo schermo vive in due contenitori:
- *  - la pagina /pg (il proprio PG: stabile, con la scheda nell'URL);
- *  - CombatMode, dialog a tutto schermo aperto dal Codex.
+ * Ogni azione viene SALVATA SUBITO sul personaggio (nessuna bozza) ed è
+ * annullabile dal toast "Annulla" o dal pulsante sotto i PF (D-14).
+ * Vive solo nella pagina /pg (indirizzo stabile, scheda nell'URL).
  * ============================================================ */
 
 export type TableTab = "arsenal" | "magic" | "stats" | "status";
@@ -61,29 +53,24 @@ export function isTableTab(value: string | null): value is TableTab {
   return TABLE_TABS.some((tab) => tab.id === value);
 }
 
-interface UndoStep {
-  currentHp: number;
-  tempHp: number;
-}
-
 export function CombatScreen({
   tab,
   onTabChange,
   stickyClassName = "top-0",
   exit,
-  renderTitle,
+  footer,
 }: {
   tab: TableTab;
   onTabChange: (tab: TableTab) => void;
   /** Offset della testata sticky (sotto la topbar mobile nella pagina). */
   stickyClassName?: string;
-  /** Azione in alto a destra (chiudi / apri la scheda completa). */
+  /** Azione in alto a destra (es. apri la scheda completa). */
   exit?: React.ReactNode;
-  /** Titolo (nel dialog serve un DialogTitle per l'accessibilità). */
-  renderTitle?: (name: string) => React.ReactNode;
+  /** Contesto della campagna sotto la scheda attiva (quest in corso). */
+  footer?: React.ReactNode;
 }) {
   const reduce = useReducedMotion();
-  const { entity, sheet, patchSheet, saving } = useCodex();
+  const { entity, sheet, patchSheet, saving, undo, undoLabel } = useCodex();
   const { currentHp, maxHp, tempHp } = sheet;
 
   const [damage, setDamage] = useState("");
@@ -93,9 +80,6 @@ export function CombatScreen({
     kind: "damage" | "heal";
     amount: number;
   } | null>(null);
-  // Pila di annullamento in memoria: solo i PF (ciò che si sbaglia più spesso).
-  const undoStack = useRef<UndoStep[]>([]);
-  const [undoCount, setUndoCount] = useState(0);
 
   // Direzione dell'ultimo cambiamento dei PF (per il lampo sul numero).
   const [prevHp, setPrevHp] = useState(currentHp);
@@ -110,18 +94,10 @@ export function CombatScreen({
   const mid = pct > 25 && pct <= 50;
   const down = currentHp <= 0 && maxHp > 0;
 
-  const push = (cur: UndoStep) => {
-    undoStack.current.push({ currentHp: cur.currentHp, tempHp: cur.tempHp });
-    setUndoCount(undoStack.current.length);
-  };
-
   const applyDamage = () => {
     const amount = toAmount(damage);
     if (amount === 0) return;
-    patchSheet((cur) => {
-      push(cur);
-      return damagePatch(cur, amount);
-    });
+    patchSheet((cur) => damagePatch(cur, amount), { undo: `−${amount} PF` });
     setLast({ id: Date.now(), kind: "damage", amount });
     setDamage("");
   };
@@ -129,24 +105,20 @@ export function CombatScreen({
   const applyHeal = () => {
     const amount = toAmount(heal);
     if (amount === 0) return;
-    patchSheet((cur) => {
-      push(cur);
-      return healPatch(cur, amount);
-    });
+    patchSheet((cur) => healPatch(cur, amount), { undo: `+${amount} PF` });
     setLast({ id: Date.now(), kind: "heal", amount });
     setHeal("");
   };
 
-  const undo = () => {
-    const step = undoStack.current.pop();
-    setUndoCount(undoStack.current.length);
-    if (!step) return;
-    patchSheet({ currentHp: step.currentHp, tempHp: step.tempHp });
+  const undoLast = () => {
+    undo();
     setLast(null);
   };
 
-  const setTemp = (next: number) =>
-    patchSheet({ tempHp: Math.max(0, Math.floor(next)) });
+  const setTemp = (next: number) => {
+    const value = Math.max(0, Math.floor(next));
+    patchSheet({ tempHp: value }, { undo: `PF temporanei: ${value}` });
+  };
 
   const addTo = (value: string, set: (next: string) => void, delta: number) =>
     set(String(toAmount(value) + delta));
@@ -161,14 +133,6 @@ export function CombatScreen({
     : mid
       ? "bg-ember-bright"
       : "bg-verdant-bright";
-
-  const title = renderTitle ? (
-    renderTitle(entity.name)
-  ) : (
-    <h1 className="mt-0.5 truncate font-heading text-xl font-bold tracking-wider text-foreground sm:text-2xl">
-      {entity.name}
-    </h1>
-  );
 
   return (
     <div>
@@ -190,7 +154,9 @@ export function CombatScreen({
                 </span>
               )}
             </p>
-            {title}
+            <h1 className="mt-0.5 truncate font-heading text-xl font-bold tracking-wider text-foreground sm:text-2xl">
+              {entity.name}
+            </h1>
           </div>
 
           {/* PF compatti sempre visibili: un tocco riporta agli inserti */}
@@ -388,8 +354,9 @@ export function CombatScreen({
             </p>
             <button
               type="button"
-              onClick={undo}
-              disabled={undoCount === 0}
+              onClick={undoLast}
+              disabled={!undoLabel}
+              aria-label={undoLabel ? `Annulla: ${undoLabel}` : "Niente da annullare"}
               className="flex min-h-11 items-center gap-1.5 rounded-lg border border-hairline-strong px-3 text-foreground/90 transition-colors hover:bg-surface-2 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-gold/50 focus-visible:outline-none"
             >
               <Undo2 aria-hidden className="size-4" />
@@ -422,6 +389,8 @@ export function CombatScreen({
             {tab === "status" && <StatusTab />}
           </motion.div>
         </div>
+
+        {footer}
       </div>
     </div>
   );
@@ -477,53 +446,6 @@ function DefenseStrip({ onConditions }: { onConditions: () => void }) {
         </button>
       ))}
     </div>
-  );
-}
-
-/**
- * La vista da tavolo in un dialog a tutto schermo: usata dal Codex
- * (es. il Master che segue il PG di un altro giocatore).
- */
-export function CombatMode({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [tab, setTab] = useState<TableTab>("arsenal");
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        showCloseButton={false}
-        className="top-0 left-0 h-dvh w-screen max-w-none translate-x-0 translate-y-0 content-start gap-0 overflow-y-auto rounded-none border-0 bg-background p-0 px-3 sm:max-w-none sm:px-5"
-      >
-        <DialogDescription className="sr-only">
-          Punti ferita, azioni, incantesimi, prove e stato. Le modifiche vengono
-          salvate subito sul personaggio.
-        </DialogDescription>
-        <CombatScreen
-          tab={tab}
-          onTabChange={setTab}
-          renderTitle={(name) => (
-            <DialogTitle className="mt-0.5 truncate font-heading text-xl font-bold tracking-wider text-foreground sm:text-2xl">
-              {name}
-            </DialogTitle>
-          )}
-          exit={
-            <button
-              type="button"
-              onClick={() => onOpenChange(false)}
-              className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-hairline-strong px-3 text-sm font-semibold text-foreground transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none"
-            >
-              <X aria-hidden className="size-4" />
-              <span className="hidden sm:inline">Chiudi</span>
-              <span className="sr-only sm:hidden">Chiudi la vista da tavolo</span>
-            </button>
-          }
-        />
-      </DialogContent>
-    </Dialog>
   );
 }
 

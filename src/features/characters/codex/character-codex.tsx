@@ -55,7 +55,6 @@ import { CHARACTER_STATUS_LABELS, NPC_TYPE_LABELS } from "../constants";
 import { useCharacterMutations } from "../data";
 import { CharacterFormSheet } from "../components/character-form-sheet";
 import { CodexProvider, useCodex } from "./codex-context";
-import { CombatMode } from "./combat-mode";
 import { CodexDashboard } from "./dashboard";
 import { CodexInspector } from "./inspector";
 import { CodexNav, type CodexSection } from "./codex-nav";
@@ -100,7 +99,7 @@ function CodexScreen({
 }) {
   const router = useRouter();
   const { open: openLightbox } = useLightbox();
-  const { sheet, hasSheet, canEdit, isMaster, isOwner } = useCodex();
+  const { sheet, hasSheet, canEdit, isMaster } = useCodex();
 
   const { remove, setVisibility } = useEntityMutations();
   const { setStatus, convertToFull, setPartyMember } = useCharacterMutations();
@@ -108,7 +107,6 @@ function CodexScreen({
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [combatOpen, setCombatOpen] = useState(false);
 
   const kind = (entity.fields.kind as CharacterKind) ?? "NPC";
   const isPC = kind === "PC";
@@ -213,8 +211,8 @@ function CodexScreen({
         <Button
           size="sm"
           variant="outline"
-          // Il proprio PG ha un indirizzo stabile (/pg); gli altri un dialog.
-          onClick={() => (isOwner ? router.push("/pg") : setCombatOpen(true))}
+          // Una sola vista da tavolo, con indirizzo stabile (D-17).
+          onClick={() => router.push(`/pg?pg=${entity.id}`)}
           aria-label="Apri la vista da tavolo"
         >
           <Swords className="size-4" />
@@ -346,9 +344,6 @@ function CodexScreen({
       {/* ════ Superfici flottanti ════ */}
       <CodexInspector />
 
-      {canEdit && hasSheet && (
-        <CombatMode open={combatOpen} onOpenChange={setCombatOpen} />
-      )}
       {canEdit && (
         <CharacterFormSheet
           open={editOpen}

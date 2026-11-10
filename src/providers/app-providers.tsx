@@ -20,7 +20,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           queries: {
             staleTime: 60_000,
             retry: 1,
-            refetchOnWindowFocus: false,
+            // Al tavolo il telefono si blocca e si riapre di continuo: al
+            // ritorno sulla pagina i dati più vecchi di un minuto si
+            // ricaricano (D-3, D-18). Le query fresche non vengono toccate.
+            refetchOnWindowFocus: true,
           },
         },
       })

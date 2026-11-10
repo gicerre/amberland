@@ -2,11 +2,13 @@
 
 import {
   Backpack,
+  Check,
   Coins,
   Eye,
   FlaskConical,
   Gauge,
   Package,
+  Plus,
   Shield,
   ShieldCheck,
   ShieldPlus,
@@ -22,19 +24,35 @@ import {
 
 import { useState } from "react";
 
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { formatMoney } from "@/features/items/components/fields";
 import { TakeFromBagDialog } from "@/features/items/components/take-from-bag-dialog";
 import { useItemMutations } from "@/features/items/data";
 import { cn } from "@/lib/utils";
 import {
   ABILITIES,
+  CONDITION_KINDS,
   type Ability,
+  type ConditionEntry,
+  type ConditionKind,
   type EquipmentCategory,
 } from "@/types/entities";
 
 import {
+  EXHAUSTION_EFFECTS,
+  STANDARD_CONDITIONS,
+  findStandardCondition,
+} from "../conditions-5e";
+import {
   ABILITY_LABELS,
   ABILITY_SHORT,
+  CONDITION_KIND_LABELS,
   CONDITION_KIND_STYLES,
   EQUIPMENT_CATEGORY_LABELS,
   SKILLS,
@@ -47,10 +65,12 @@ import {
   abilityMod,
   abilityTotal,
   factotum,
+  genId,
   passivePerception,
   saveMod,
   skillMod,
 } from "./derive";
+import { useMediaQuery } from "./use-media";
 
 /* ============================================================
  * Schede della Modalità Combattimento.
@@ -321,18 +341,25 @@ export function MagicTab() {
                               : `Slot di livello ${slot.level} disponibile: clicca per spenderlo`
                           }
                           onClick={() =>
-                            patchSheet((cur) => ({
-                              spellSlots: cur.spellSlots.map((entry) =>
-                                entry.level === slot.level
-                                  ? {
-                                      ...entry,
-                                      used: spent
-                                        ? Math.max(0, entry.used - 1)
-                                        : Math.min(entry.total, entry.used + 1),
-                                    }
-                                  : entry
-                              ),
-                            }))
+                            patchSheet(
+                              (cur) => ({
+                                spellSlots: cur.spellSlots.map((entry) =>
+                                  entry.level === slot.level
+                                    ? {
+                                        ...entry,
+                                        used: spent
+                                          ? Math.max(0, entry.used - 1)
+                                          : Math.min(entry.total, entry.used + 1),
+                                      }
+                                    : entry
+                                ),
+                              }),
+                              {
+                                undo: spent
+                                  ? `Slot di ${slot.level}° recuperato`
+                                  : `Slot di ${slot.level}° speso`,
+                              }
+                            )
                           }
                           className={cn(
                             "size-11 rounded-md border-2 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none",
@@ -594,21 +621,21 @@ export function StatusTab() {
                   max={resource.max}
                   min={0}
                   label={resource.name || "Risorsa"}
-                  onChange={(next) =>
-                    patchSheet((cur) => ({
-                      resources: cur.resources.map((entry) =>
-                        entry.id === resource.id
-                          ? {
-                              ...entry,
-                              current: Math.max(
-                                0,
-                                Math.min(entry.max || next, next)
-                              ),
-                            }
-                          : entry
-                      ),
-                    }))
-                  }
+                  onChange={(next) => {
+                    const value = Math.max(0, Math.min(resource.max || next, next));
+                    patchSheet(
+                      (cur) => ({
+                        resources: cur.resources.map((entry) =>
+                          entry.id === resource.id ? { ...entry, current: value } : entry
+                        ),
+                      }),
+                      {
+                        undo: `${resource.name || "Risorsa"}: ${value}${
+                          resource.max ? `/${resource.max}` : ""
+                        }`,
+                      }
+                    );
+                  }}
                 />
               </li>
             ))}
@@ -616,43 +643,92 @@ export function StatusTab() {
         </Panel>
       )}
 
-      <Panel title="Condizioni" icon={Skull}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <ConditionsPanel />
+    </div>
+  );
+}
+
+/* ── Condizioni (D-15) ────────────────────────────────────── */
+
+function ConditionsPanel() {
+  const { sheet, patchSheet, canEdit } = useCodex();
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const removeCondition = (condition: ConditionEntry) =>
+    patchSheet(
+      (cur) => ({
+        conditions: cur.conditions.filter((entry) => entry.id !== condition.id),
+      }),
+      { undo: `${condition.name} rimossa` }
+    );
+
+  return (
+    <Panel
+      title="Condizioni"
+      icon={Skull}
+      aside={
+        canEdit ? (
           <button
             type="button"
-            aria-pressed={sheet.inspiration}
-            onClick={() =>
-              patchSheet((cur) => ({ inspiration: !cur.inspiration }))
-            }
-            className={cn(
-              "flex min-h-11 items-center gap-2 rounded-lg border px-4 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none",
-              sheet.inspiration
-                ? "border-gold/60 bg-gold/15 text-gold-bright"
-                : "border-hairline-strong text-muted-foreground hover:bg-surface-2"
-            )}
+            onClick={() => setPickerOpen(true)}
+            className="flex min-h-11 items-center gap-1.5 rounded-lg border border-hairline-strong px-3 text-sm font-medium text-foreground/90 transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none"
           >
-            <Sparkles aria-hidden className="size-4" />
-            Ispirazione
+            <Plus aria-hidden className="size-4" />
+            Aggiungi
           </button>
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-muted-foreground">Indebolimento</span>
-            <Counter
-              value={sheet.exhaustion}
-              min={0}
-              max={6}
-              label="Indebolimento"
-              onChange={(next) =>
-                patchSheet({
-                  exhaustion: Math.max(0, Math.min(6, Math.floor(next))),
-                })
-              }
-            />
-          </div>
+        ) : undefined
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          aria-pressed={sheet.inspiration}
+          disabled={!canEdit}
+          onClick={() =>
+            patchSheet((cur) => ({ inspiration: !cur.inspiration }), {
+              undo: sheet.inspiration ? "Ispirazione usata" : "Ispirazione ottenuta",
+            })
+          }
+          className={cn(
+            "flex min-h-11 items-center gap-2 rounded-lg border px-4 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none",
+            sheet.inspiration
+              ? "border-gold/60 bg-gold/15 text-gold-bright"
+              : "border-hairline-strong text-muted-foreground hover:bg-surface-2"
+          )}
+        >
+          <Sparkles aria-hidden className="size-4" />
+          Ispirazione
+        </button>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-muted-foreground">Indebolimento</span>
+          <Counter
+            value={sheet.exhaustion}
+            min={0}
+            max={6}
+            label="Indebolimento"
+            onChange={(next) => {
+              const value = Math.max(0, Math.min(6, Math.floor(next)));
+              patchSheet({ exhaustion: value }, { undo: `Indebolimento ${value}` });
+            }}
+          />
         </div>
+      </div>
 
-        {sheet.conditions.length > 0 ? (
-          <ul className="mt-4 space-y-2">
-            {sheet.conditions.map((condition) => (
+      {sheet.exhaustion > 0 && (
+        <ul className="mt-3 space-y-1 rounded-lg border border-ember/40 bg-ember-deep/40 px-3 py-2 text-xs text-ember-bright">
+          {EXHAUSTION_EFFECTS.slice(0, sheet.exhaustion).map((effect, index) => (
+            <li key={effect}>
+              <span className="font-semibold tabular-nums">{index + 1}.</span> {effect}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {sheet.conditions.length > 0 ? (
+        <ul className="mt-4 space-y-2">
+          {sheet.conditions.map((condition) => {
+            const standard = findStandardCondition(condition.name);
+            return (
               <li
                 key={condition.id}
                 className={cn(
@@ -669,30 +745,187 @@ export function StatusTab() {
                         .join(" · ")}
                     </p>
                   )}
+                  {/* Il riassunto delle regole: niente da cercare fuori dall'app */}
+                  {standard && (
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs opacity-90">
+                      {standard.effects.map((effect) => (
+                        <li key={effect}>{effect}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  aria-label={`Rimuovi ${condition.name}`}
-                  onClick={() =>
-                    patchSheet((cur) => ({
-                      conditions: cur.conditions.filter(
-                        (entry) => entry.id !== condition.id
-                      ),
-                    }))
-                  }
-                  className="grid size-11 shrink-0 place-items-center rounded-lg opacity-80 transition-opacity hover:bg-black/20 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none"
-                >
-                  <X aria-hidden className="size-4" />
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    aria-label={`Rimuovi ${condition.name}`}
+                    onClick={() => removeCondition(condition)}
+                    className="grid size-11 shrink-0 place-items-center rounded-lg opacity-80 transition-opacity hover:bg-black/20 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none"
+                  >
+                    <X aria-hidden className="size-4" />
+                  </button>
+                )}
               </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="mt-3 text-sm text-muted-foreground italic">
+          Nessuna condizione attiva.
+        </p>
+      )}
+
+      {canEdit && (
+        <ConditionPicker open={pickerOpen} onOpenChange={setPickerOpen} />
+      )}
+    </Panel>
+  );
+}
+
+/**
+ * Selettore delle condizioni: le 14 standard 5e (tocco = attiva/disattiva)
+ * e un effetto personalizzato a testo libero. Foglio dal basso su telefono
+ * e tablet, laterale su desktop.
+ */
+function ConditionPicker({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { sheet, patchSheet } = useCodex();
+  const [custom, setCustom] = useState("");
+  const [kind, setKind] = useState<ConditionKind>("CONDITION");
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+
+  const activeByName = new Map(
+    sheet.conditions.map((condition) => [condition.name.toLowerCase(), condition])
+  );
+
+  const addCondition = (name: string, conditionKind: ConditionKind) => {
+    const entry: ConditionEntry = {
+      id: genId(),
+      name,
+      kind: conditionKind,
+      detail: "",
+      source: "",
+      duration: "",
+    };
+    patchSheet((cur) => ({ conditions: [...cur.conditions, entry] }), {
+      undo: `${name} aggiunta`,
+    });
+  };
+
+  const toggle = (name: string) => {
+    const active = activeByName.get(name.toLowerCase());
+    if (!active) {
+      addCondition(name, "CONDITION");
+      return;
+    }
+    patchSheet(
+      (cur) => ({
+        conditions: cur.conditions.filter((entry) => entry.id !== active.id),
+      }),
+      { undo: `${name} rimossa` }
+    );
+  };
+
+  const addCustom = () => {
+    const name = custom.trim();
+    if (!name) return;
+    addCondition(name, kind);
+    setCustom("");
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side={isDesktop ? "right" : "bottom"}
+        className="max-h-[85dvh] gap-0 overflow-y-auto p-0 lg:max-h-none"
+      >
+        <SheetHeader className="glass sticky top-0 z-10 border-b border-hairline px-4 py-3">
+          <SheetTitle className="font-heading tracking-wide">Condizioni</SheetTitle>
+          <SheetDescription>
+            Tocca per attivare o togliere. Gli effetti compaiono nella scheda.
+          </SheetDescription>
+        </SheetHeader>
+
+        <div className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-3 lg:grid-cols-2">
+          {STANDARD_CONDITIONS.map((condition) => {
+            const active = activeByName.has(condition.name.toLowerCase());
+            return (
+              <button
+                key={condition.name}
+                type="button"
+                aria-pressed={active}
+                onClick={() => toggle(condition.name)}
+                className={cn(
+                  "flex min-h-14 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none",
+                  active
+                    ? CONDITION_KIND_STYLES.CONDITION
+                    : "border-hairline bg-surface-1 hover:border-hairline-strong hover:bg-surface-2"
+                )}
+              >
+                <span className="flex w-full items-center justify-between gap-2 text-sm font-semibold">
+                  {condition.name}
+                  {active && <Check aria-hidden className="size-4 shrink-0" />}
+                </span>
+                <span className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                  {condition.effects[0]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <form
+          className="space-y-2 border-t border-hairline p-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            addCustom();
+          }}
+        >
+          <label
+            htmlFor="custom-condition"
+            className="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase"
+          >
+            Effetto personalizzato
+          </label>
+          <input
+            id="custom-condition"
+            value={custom}
+            onChange={(event) => setCustom(event.target.value)}
+            placeholder="Benedizione, Veleno del ragno…"
+            enterKeyHint="done"
+            className="block h-11 w-full rounded-md border border-hairline-strong bg-surface-1 px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/60 focus-visible:border-gold/60 focus-visible:ring-2 focus-visible:ring-gold/40"
+          />
+          <div className="flex gap-2">
+            {CONDITION_KINDS.map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={kind === value}
+                onClick={() => setKind(value)}
+                className={cn(
+                  "min-h-11 flex-1 rounded-md border px-2 text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none",
+                  kind === value
+                    ? CONDITION_KIND_STYLES[value]
+                    : "border-hairline text-muted-foreground hover:bg-surface-2"
+                )}
+              >
+                {CONDITION_KIND_LABELS[value]}
+              </button>
             ))}
-          </ul>
-        ) : (
-          <p className="mt-3 text-sm text-muted-foreground italic">
-            Nessuna condizione attiva.
-          </p>
-        )}
-      </Panel>
-    </div>
+          </div>
+          <button
+            type="submit"
+            disabled={!custom.trim()}
+            className="min-h-11 w-full rounded-lg border border-hairline-strong bg-surface-2 text-sm font-semibold text-foreground transition-colors hover:bg-surface-3 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none"
+          >
+            Aggiungi effetto
+          </button>
+        </form>
+      </SheetContent>
+    </Sheet>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { ScrollText, Users } from "lucide-react";
+import { ChevronRight, ScrollText, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback } from "react";
@@ -8,19 +8,28 @@ import { Suspense, useCallback } from "react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAuth } from "@/features/auth/auth-provider";
 import { CodexProvider } from "@/features/characters/codex/codex-context";
 import {
   CombatScreen,
   isTableTab,
   type TableTab,
 } from "@/features/characters/codex/combat-mode";
-import { useMyCharacter } from "@/features/characters/data";
-import { useEntity } from "@/features/entities/data";
+import { usePcCreation } from "@/features/characters/components/pc-creation-gate";
+import { useMyCharacters } from "@/features/characters/data";
+import { QuestStatusIcon } from "@/features/entities/components/quest-status-icon";
+import {
+  useEntitiesByType,
+  useEntity,
+  useEntityPrivate,
+} from "@/features/entities/data";
 
 /**
- * /pg — il proprio personaggio, pronto per il tavolo.
+ * /pg — il personaggio al tavolo.
  * Indirizzo stabile: blocco schermo, refresh o "indietro" riportano
  * esattamente qui, sulla stessa scheda (?t=magic …).
+ * `?pg=<id>` apre un personaggio preciso: un altro dei propri PG, o —
+ * per il Master — qualunque personaggio con scheda (D-17).
  */
 export default function MyCharacterPage() {
   return (
@@ -34,13 +43,22 @@ function MyCharacterTable() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+  const { isMaster } = useAuth();
+  const pcCreation = usePcCreation();
   const raw = params.get("t");
   const tab: TableTab = isTableTab(raw) ? raw : "arsenal";
 
-  const { data: mine, isLoading: mineLoading } = useMyCharacter();
+  const { data: mine, isLoading: mineLoading } = useMyCharacters();
+  const requested = params.get("pg");
+  const targetId = requested ?? mine?.[0]?.id;
   // La query della singola entità è quella che il Codex aggiorna in modo
   // ottimistico: i PF cambiano sullo schermo nell'istante del tocco.
-  const { data: entity, isLoading } = useEntity(mine?.id);
+  const { data: entity, isLoading } = useEntity(targetId);
+  const isNpc = Boolean(entity) && entity?.fields.kind !== "PC";
+  // NPC completi: la scheda è riservata al Master.
+  const { data: privateData, isLoading: privateLoading } = useEntityPrivate(
+    isMaster && isNpc ? entity?.id : undefined
+  );
 
   const setTab = useCallback(
     (next: TableTab) => {
@@ -51,25 +69,41 @@ function MyCharacterTable() {
     [params, pathname, router]
   );
 
-  if (mineLoading || (mine && isLoading)) return <TableSkeleton />;
+  const loading =
+    (!requested && mineLoading) ||
+    (Boolean(targetId) && isLoading) ||
+    (isMaster && isNpc && privateLoading);
+  if (loading) return <TableSkeleton />;
 
-  if (!mine || !entity) {
+  const hasSheet =
+    entity?.type === "character" &&
+    (isNpc ? Boolean(privateData?.reservedSheet) : Boolean(entity.sheet));
+
+  if (!entity || !hasSheet) {
     return (
       <EmptyState
         icon={Users}
-        title="Nessun personaggio"
-        description="Questa vista mostra il tuo eroe durante la sessione. Non hai ancora un personaggio collegato al tuo account."
+        title={targetId ? "Scheda non disponibile" : "Nessun personaggio"}
+        description={
+          targetId
+            ? "Questo personaggio non ha una scheda da usare al tavolo, o non hai i permessi per vederla."
+            : "Questa vista mostra il tuo eroe durante la sessione. Non hai ancora un personaggio collegato al tuo account."
+        }
         action={
-          <Button variant="outline" asChild>
-            <Link href="/party">Vai al Party</Link>
-          </Button>
+          !targetId && pcCreation ? (
+            <Button onClick={pcCreation.openWizard}>Crea il tuo personaggio</Button>
+          ) : (
+            <Button variant="outline" asChild>
+              <Link href="/party">Vai al Party</Link>
+            </Button>
+          )
         }
       />
     );
   }
 
   return (
-    <CodexProvider entity={entity}>
+    <CodexProvider entity={entity} reservedSheet={privateData?.reservedSheet}>
       <CombatScreen
         tab={tab}
         onTabChange={setTab}
@@ -82,8 +116,52 @@ function MyCharacterTable() {
             </Link>
           </Button>
         }
+        footer={<ActiveQuests />}
       />
     </CodexProvider>
+  );
+}
+
+/** "Adesso" (D-16): le quest in corso, a un tocco. Niente lavoro per il Master. */
+function ActiveQuests() {
+  const { data: quests, isLoading } = useEntitiesByType("quest");
+  const active = (quests ?? []).filter((quest) => quest.fields.status === "ACTIVE");
+
+  if (isLoading || active.length === 0) return null;
+
+  return (
+    <section aria-labelledby="active-quests-title" className="space-y-2">
+      <h2
+        id="active-quests-title"
+        className="px-1 text-xs font-semibold tracking-[0.16em] text-muted-foreground uppercase"
+      >
+        Quest in corso
+      </h2>
+      <ul className="divide-y divide-hairline overflow-hidden rounded-xl border border-hairline bg-surface-1">
+        {active.slice(0, 4).map((quest) => (
+          <li key={quest.id}>
+            <Link
+              href={`/entita/${quest.id}`}
+              className="flex min-h-12 items-center gap-3 px-3 py-2 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none"
+            >
+              <QuestStatusIcon status={String(quest.fields.status)} className="size-7 shrink-0" />
+              <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                {quest.name}
+              </span>
+              <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {active.length > 4 && (
+        <Link
+          href="/quest"
+          className="flex min-h-11 items-center px-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        >
+          Tutte le quest in corso ({active.length})
+        </Link>
+      )}
+    </section>
   );
 }
 

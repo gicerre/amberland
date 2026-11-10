@@ -7,9 +7,9 @@ import { cn } from "@/lib/utils";
 import { ImmersiveHero } from "./immersive-hero";
 
 /**
- * Testata immersiva per le pagine di lista/panoramica, in formato ridotto
- * (h-56 → h-96: il monumento a 45rem è riservato al dettaglio entità,
- * UX_AUDIT_REDESIGN 0.5) con occhiello, titolo, sottotitolo e azioni.
+ * Testata immersiva per le pagine di lista/panoramica, in formato compatto
+ * (h-40 → h-60, D-17: il monumento a 45rem è riservato al dettaglio
+ * entità) con occhiello, titolo, sottotitolo e azioni.
  *
  * Al primo scroll l'hero collassa in una **Targa sticky** di 64px con
  * titolo e azioni, così ricerca e comandi restano sempre raggiungibili.
@@ -73,7 +73,7 @@ export function ListPageHero({
                 {eyebrow}
               </p>
             )}
-            <h1 className="text-gold-gradient mt-2 font-heading text-3xl font-black tracking-wider drop-shadow-[0_2px_20px_rgba(0,0,0,0.85)] sm:text-4xl lg:text-5xl">
+            <h1 className="text-gold-gradient mt-1.5 font-heading text-2xl font-black tracking-wider drop-shadow-[0_2px_20px_rgba(0,0,0,0.85)] sm:text-3xl lg:text-4xl">
               {title}
             </h1>
             {subtitle && (

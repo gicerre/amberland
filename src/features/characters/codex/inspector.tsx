@@ -75,6 +75,7 @@ import {
   abilityModifier,
   formatModifier,
 } from "../constants";
+import { findStandardCondition } from "../conditions-5e";
 import {
   useCodex,
   type CodexItemPatch,
@@ -793,6 +794,7 @@ function ConditionBody({ id }: { id: string }) {
   const { sheet, canEdit, patchSheet, inspect } = useCodex();
   const condition = sheet.conditions.find((entry) => entry.id === id);
   if (!condition) return <MissingBody />;
+  const standardEffects = findStandardCondition(condition.name)?.effects;
 
   const patchCondition = (patch: Partial<ConditionEntry>) =>
     patchSheet({
@@ -878,7 +880,17 @@ function ConditionBody({ id }: { id: string }) {
         </InspectorRow>
       </InspectorSection>
 
-      <InspectorSection title="Effetto meccanico">
+      {standardEffects && (
+        <InspectorSection title="Regole (5e)">
+          <ul className="list-disc space-y-1 pl-4 text-sm text-foreground/90">
+            {standardEffects.map((effect) => (
+              <li key={effect}>{effect}</li>
+            ))}
+          </ul>
+        </InspectorSection>
+      )}
+
+      <InspectorSection title={standardEffects ? "Note" : "Effetto meccanico"}>
         <InlineTextarea
           value={condition.detail}
           onCommit={(detail) => patchCondition({ detail })}

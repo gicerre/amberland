@@ -297,6 +297,17 @@ Solo quelle da cui dipende davvero la direzione.
 
 | D-13 | 9 nov 2026 | **Niente prototipo: si implementa direttamente** sul branch `refactor/ux-live` (senza push) | Struttura della vista da tavolo decisa nel codice, da verificare al tavolo |
 
+| D-14 | 10 nov 2026 | **Undo su tutte le azioni rapide** di `/pg` (PF, slot, risorse, condizioni, dadi vita) | Una sola pila di annullamento + toast "Annulla" (U-12) |
+| D-15 | 10 nov 2026 | **Condizioni: elenco 5e + personalizzate** | Le 15 condizioni standard con l'effetto consultabile in un tocco; il testo libero resta (U-13) |
+| D-16 | 10 nov 2026 | **"Adesso" in `/pg`: quest attive compatte** | Nessun lavoro richiesto al Master (U-14) |
+| D-17 | 10 nov 2026 | **Pulizie**: via texture/hero grandi, icone ottimizzate, Codex → `/pg` (via il dialog CombatMode), wizard del PG saltabile | U-10, U-11, U-15, U-17, doppione CombatMode |
+| D-18 | 10 nov 2026 | **Dati freschi** al ritorno sulla pagina (refetch al focus), come già previsto da D-3 | Corregge §6.2 |
+| D-19 | 10 nov 2026 | **Immersione maggiore ma focalizzata**: tutto ruota attorno a **chi è collegato**, cioè il proprio PG per il giocatore e il tavolo di regia per Master/Admin; bello da vedere | Precisata in D-20…D-23 |
+| D-20 | 10 nov 2026 | Giocatore: il ritratto **valorizza senza rubare spazio operativo**; PF, condizioni, azioni, incantesimi e oggetti restano raggiungibili subito. Chi ha **più PG** deve sempre sapere quale sta usando | Niente hero a piena altezza in `/pg`: identità nella testata sticky |
+| D-21 | 10 nov 2026 | Master/Admin: la home resta **preparazione** (D-2), ma gli strumenti di sessione devono essere **a portata dalla navigazione**, senza una seconda dashboard né duplicati | Separare "Prepara" e "In sessione" nella navigazione del Master |
+| D-22 | 10 nov 2026 | **Un solo linguaggio UI/UX**: la personalizzazione attorno al PG non deve creare sezioni con aspetto o logica di navigazione diversi | Componenti condivisi (ListPageHero compatto + HubShell, Panel, Chip) |
+| D-23 | 10 nov 2026 | **Dispositivi**: giocatore su telefono/tablet, Master spesso su desktop. La stessa architettura si **adatta** (layout diversi), non si limita a ridimensionarsi | Tablet: vista da tavolo a due colonne; desktop Master: pannelli affiancati |
+
 ### Stato dell'implementazione (branch `refactor/ux-live`)
 
 | Commit | Contenuto | Criticità/problemi risolti |
@@ -304,13 +315,19 @@ Solo quelle da cui dipende davvero la direzione.
 | `bec618f` | Rimozione del Combat System (−25.000 righe) | C-3, D-6 |
 | `e826ccd` | Inventario unico: `party_items`, `purses`, `item_log`, transazioni, realtime, migrazione | C-5, C-8, U-8, D-9…D-12 |
 | `4771fe6` | Vista da tavolo `/pg`, navigazione per momento d'uso, `homeFor` | U-1, U-2, U-5, U-6, U-7, U-15 (parz.), C-6 (bottom bar) |
-| (questo) | Sezione degli hub nell'URL (Party, Area Personale) | C-7, U-9 |
+| `ee16f69` | Sezione degli hub nell'URL (Party, Area Personale) | C-7, U-9 |
+| (blocco 1) | Undo unico nel `CodexProvider` (PF, PF temporanei, slot, risorse, condizioni, ispirazione, indebolimento, riposi) con toast "Annulla"; condizioni 5e con effetti (`conditions-5e.ts`) e selettore in `/pg`; quest in corso in `/pg`; `/pg?pg=<id>` sostituisce il dialog CombatMode; wizard del PG rimandabile; refetch al focus; hub unificati (hero compatto + HubShell senza texture); icone PNG 256 px (14 → 1,3 MB) | U-10, U-11, U-12, U-13, U-14, U-15, U-17, §6.2 · D-14…D-18 |
 
 **Da fare a mano prima del merge**: pubblicare le Rules
 (`npm run deploy:rules`), lanciare `npm run migrate:inventory` (anteprima)
 e poi `-- --apply`, provare `/pg` al tavolo.
 
-Domande ancora aperte: verifica della vista da tavolo in una sessione reale.
+Domande ancora aperte: verifica della vista da tavolo in una sessione reale;
+D-19 giocatore (blocco 2) e Master/Admin (blocco 3). **Multi-campagna**:
+il modello dati oggi ha **una sola campagna** (nessuna entità "campagna");
+la richiesta di D-20 è coperta per i PG multipli, non per le campagne
+multiple, che richiederebbero un cambio di schema da decidere a parte.
+Annullare un riposo lungo non toglie la voce "Riposo lungo" dallo storico.
 
 ---
 

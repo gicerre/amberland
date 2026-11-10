@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, X } from "lucide-react";
-import { useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 import { LoadingScreen } from "@/components/shared/loading-screen";
 import { useAuth } from "@/features/auth/auth-provider";
@@ -9,24 +9,63 @@ import { useAuth } from "@/features/auth/auth-provider";
 import { useMyCharacter } from "../data";
 import { PcCreationWizard } from "./pc-creation-wizard";
 
+const PcCreationContext = createContext<{ openWizard: () => void } | null>(null);
+
+/** Riapre il wizard di creazione (es. dall'invito nella vista /pg). */
+export function usePcCreation() {
+  return useContext(PcCreationContext);
+}
+
+function skipKey(uid: string) {
+  return `amberland:pc-wizard-skipped:${uid}`;
+}
+
 /**
  * Gate del primo accesso: un giocatore (PLAYER) senza personaggio viene
- * accompagnato dal wizard di creazione guidata. Finché non crea il PC non
- * può navigare nel resto dell'applicazione. Master e Admin sono esenti.
+ * accompagnato dal wizard di creazione guidata. Può rimandarla ed esplorare
+ * l'app (D-17): la scelta resta su questo dispositivo e /pg lo invita a
+ * creare il PG. Master e Admin sono esenti.
  */
 export function PcCreationGate({ children }: { children: React.ReactNode }) {
-  const { role } = useAuth();
+  const { role, user } = useAuth();
   const isPlayer = role === "PLAYER";
   const { data: myCharacter, isLoading, isError } = useMyCharacter();
   // Appena creato: entriamo subito, senza aspettare il refetch della query.
   const [justCreated, setJustCreated] = useState(false);
   const [warningDismissed, setWarningDismissed] = useState(false);
+  // null = non ancora letto dal dispositivo.
+  const [skipped, setSkipped] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    try {
+      setSkipped(localStorage.getItem(skipKey(user.uid)) === "1");
+    } catch {
+      setSkipped(false);
+    }
+  }, [user]);
+
+  const setSkip = useCallback(
+    (value: boolean) => {
+      setSkipped(value);
+      if (!user) return;
+      try {
+        if (value) localStorage.setItem(skipKey(user.uid), "1");
+        else localStorage.removeItem(skipKey(user.uid));
+      } catch {
+        /* storage non disponibile: vale per questa sessione */
+      }
+    },
+    [user]
+  );
+
+  const openWizard = useCallback(() => setSkip(false), [setSkip]);
 
   // Esenti: Master/Admin. Chi ha già un PC (o lo ha appena creato) entra.
   if (!isPlayer) return <>{children}</>;
   if (myCharacter || justCreated) return <>{children}</>;
   // Verifica ancora in corso: non mostrare la creazione (evita il "flash").
-  if (isLoading) return <LoadingScreen />;
+  if (isLoading || skipped === null) return <LoadingScreen />;
   // Se non riusciamo a verificare (es. permessi/offline) NON intrappolare il
   // giocatore in un loop di creazione: lo facciamo entrare, ma lo avvisiamo.
   if (isError) {
@@ -39,8 +78,23 @@ export function PcCreationGate({ children }: { children: React.ReactNode }) {
       </>
     );
   }
+  if (skipped) {
+    return (
+      <PcCreationContext.Provider value={{ openWizard }}>
+        {children}
+      </PcCreationContext.Provider>
+    );
+  }
 
-  return <PcCreationWizard onCreated={() => setJustCreated(true)} />;
+  return (
+    <PcCreationWizard
+      onCreated={() => {
+        setSkip(false);
+        setJustCreated(true);
+      }}
+      onSkip={() => setSkip(true)}
+    />
+  );
 }
 
 /**

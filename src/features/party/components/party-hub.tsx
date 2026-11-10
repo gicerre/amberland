@@ -19,7 +19,6 @@ import { QuestOverviewBox } from "./quest-overview-box";
  * ============================================================ */
 
 // Icone custom (arte in /public/icons).
-const PartyIcon = imageIcon("/icons/dragon.png");
 const CharactersIcon = imageIcon("/icons/helmet.png");
 const BagIcon = imageIcon("/icons/box.png");
 const DiaryIcon = imageIcon("/icons/book.png");
@@ -53,26 +52,20 @@ export function PartyHub() {
 
   return (
     <>
-      {/* TODO sfondo dedicato: src="/images/party.webp" */}
       <ListPageHero
         src="/images/bg_party.webp"
         alt="Il Party"
-        accent="#d4af37"
+        accent="var(--gold)"
         eyebrow="Il registro della compagnia"
         title="Il Party"
-        subtitle="Il registro ufficiale della compagnia: eroi, tesori e cronache condivise."
+        subtitle="Eroi, tesori e cronache condivise."
       />
       <HubShell
-        title="Il Party"
-        subtitle="Il registro ufficiale della compagnia: eroi, tesori e cronache condivise."
-        icon={PartyIcon}
         headerPanel={<PartyHeaderPanel />}
         sections={SECTIONS}
         active={active}
         onSelect={(value) => setActive(value as (typeof SECTION_VALUES)[number])}
         bareIcons
-        cardImage="/images/texture_boxes.webp"
-        hideBanner
       >
         <div className="space-y-6">
           <QuestOverviewBox />

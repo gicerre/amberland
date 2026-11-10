@@ -2,16 +2,17 @@
 
 import { useCallback, useRef } from "react";
 
-import { WindowPanel } from "@/design-system";
 import { cn } from "@/lib/utils";
 
 /* ============================================================
- * HubShell — impianto condiviso da Area Personale e Area Party:
- * banner del titolo + pannello header (PC o Party) in alto a destra,
- * navigazione sezioni, contenuto della sezione attiva.
+ * HubShell — impianto condiviso da Area Personale e Party.
  *
- * Mobile: pill-tab compatto (3 col) + swipe left/right + dot indicator.
- * Desktop: grandi card di navigazione (invariate).
+ * Il titolo e l'immagine stanno nella ListPageHero sopra (uno solo
+ * schema per tutti gli hub, D-17): qui ci sono il pannello di
+ * contesto (PG o Party), la navigazione delle sezioni e il contenuto.
+ *
+ * Mobile: pill-tab compatte + swipe left/right + dot indicator.
+ * Tablet/desktop: schede orizzontali con descrizione, stessa altezza.
  * ============================================================ */
 
 /** Icona di sezione: componente lucide o wrapper immagine (PNG). */
@@ -26,39 +27,32 @@ export interface HubSection {
 
 const SWIPE_THRESHOLD = 55;
 
+const COLS: Record<number, string> = {
+  1: "grid-cols-1",
+  2: "grid-cols-2",
+  3: "grid-cols-3",
+  4: "grid-cols-4",
+};
+
 export function HubShell({
-  title,
-  subtitle,
-  icon: Icon,
   headerPanel,
   sections,
   active,
   onSelect,
   children,
   bareIcons = false,
-  bannerImage,
-  cardImage,
-  hideBanner = false,
 }: {
-  title: string;
-  subtitle: string;
-  icon: HubIcon;
   headerPanel?: React.ReactNode;
   sections: HubSection[];
   active: string;
   onSelect: (value: string) => void;
   children: React.ReactNode;
-  /** Icone illustrate (PNG): niente riquadro, più grandi. */
+  /** Icone illustrate (PNG): niente riquadro. */
   bareIcons?: boolean;
-  /** Immagine di sfondo (scurita) del banner del titolo. */
-  bannerImage?: string;
-  /** Texture di sfondo delle card di navigazione (si scurisce verso il basso). */
-  cardImage?: string;
-  /** Nasconde il banner del titolo (es. quando sopra c'è una hero immersiva). */
-  hideBanner?: boolean;
 }) {
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
+  const cols = COLS[sections.length] ?? "grid-cols-3";
 
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
     touchStartX.current = e.touches[0].clientX;
@@ -87,55 +81,15 @@ export function HubShell({
 
   return (
     <div className="space-y-5">
-      {/* Banner + pannello header (il banner può essere nascosto quando sopra
-          c'è già una testata immersiva) */}
-      {hideBanner ? (
-        headerPanel ? (
-          <div className="lg:ml-auto lg:max-w-sm">{headerPanel}</div>
-        ) : null
-      ) : (
-        <div className="grid gap-4 sm:gap-5 lg:grid-cols-[1fr_minmax(0,20rem)] lg:items-stretch">
-          <WindowPanel
-            variant="06"
-            className="min-w-0 overflow-hidden rounded-2xl bg-surface-1"
-            contentClassName="flex flex-col justify-center p-6 sm:p-8"
-          >
-            {bannerImage && (
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-0 bg-cover bg-center"
-                style={{
-                  /* Scrim freddo: l'artwork è il colore, l'UI non compete */
-                  backgroundImage: `linear-gradient(to right, rgba(6,7,9,0.92), rgba(6,7,9,0.62) 55%, rgba(6,7,9,0.42)), url(${bannerImage})`,
-                }}
-              />
-            )}
-            <div className="relative flex items-center gap-4">
-              {bareIcons ? (
-                <Icon className="size-24 shrink-0 drop-shadow-[0_3px_14px_rgba(0,0,0,0.6)] sm:size-32" />
-              ) : (
-                <span className="elev-1 flex size-14 shrink-0 items-center justify-center rounded-xl border border-hairline-strong bg-surface-2 text-gold">
-                  <Icon className="size-7" />
-                </span>
-              )}
-              <div>
-                <h1 className="text-gold-gradient font-heading text-2xl font-bold tracking-wide sm:text-4xl">
-                  {title}
-                </h1>
-                <p className="mt-1 text-sm text-muted-foreground sm:text-base">
-                  {subtitle}
-                </p>
-              </div>
-            </div>
-          </WindowPanel>
+      {headerPanel && <div className="lg:ml-auto lg:max-w-sm">{headerPanel}</div>}
 
-          {headerPanel}
-        </div>
-      )}
-
-      {/* Nav mobile: pill-tab orizzontale compatto */}
+      {/* Nav mobile: pill-tab compatte */}
       <div className="sm:hidden">
-        <div className="grid grid-cols-3 gap-0.5 rounded-xl border border-hairline-strong bg-stone-mid p-0.5 sm:gap-1 sm:p-1">
+        <div
+          role="tablist"
+          aria-label="Sezioni"
+          className={cn("grid gap-0.5 rounded-xl border border-hairline-strong bg-surface-1 p-0.5", cols)}
+        >
           {sections.map((section) => {
             const SectionIcon = section.icon;
             const isActive = section.value === active;
@@ -143,45 +97,32 @@ export function HubShell({
               <button
                 key={section.value}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => onSelect(section.value)}
-                aria-label={section.label}
                 className={cn(
-                  "relative flex flex-col items-center gap-1 rounded-lg px-2 transition-all duration-200",
-                  bareIcons ? "py-3" : "py-2.5",
-                  isActive
-                    ? "elev-1 bg-gold/18 text-gold-bright"
-                    : "text-muted-foreground"
+                  "relative flex min-h-14 flex-col items-center justify-center gap-1 rounded-lg px-2 py-2 transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none",
+                  isActive ? "bg-surface-3 text-foreground" : "text-muted-foreground"
                 )}
               >
-                {isActive && (
-                  <span className="absolute inset-x-3 top-0 h-px rounded-full bg-gradient-to-r from-transparent via-gold/60 to-transparent" />
-                )}
                 <SectionIcon
                   className={cn(
                     "transition-colors",
-                    bareIcons ? "size-11" : "size-5",
-                    isActive ? "text-gold" : "text-muted-foreground/70"
+                    bareIcons ? "size-7" : "size-5",
+                    isActive ? "text-gold" : "text-muted-foreground/80"
                   )}
                 />
-                {/* In modalità icone illustrate: solo icona, niente etichetta. */}
-                {!bareIcons && (
-                  <span
-                    className={cn(
-                      "font-heading text-[10px] font-bold tracking-wide leading-none",
-                      isActive ? "text-gold-bright" : "text-muted-foreground"
-                    )}
-                  >
-                    {section.label}
-                  </span>
-                )}
+                <span className="font-heading text-[11px] leading-none font-bold tracking-wide">
+                  {section.label}
+                </span>
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Nav desktop: grandi card */}
-      <div className="hidden grid-cols-1 gap-4 sm:grid sm:grid-cols-3">
+      {/* Nav tablet/desktop: schede orizzontali compatte */}
+      <div role="tablist" aria-label="Sezioni" className={cn("hidden gap-3 sm:grid", cols)}>
         {sections.map((section) => {
           const SectionIcon = section.icon;
           const isActive = section.value === active;
@@ -189,56 +130,33 @@ export function HubShell({
             <button
               key={section.value}
               type="button"
+              role="tab"
+              aria-selected={isActive}
               onClick={() => onSelect(section.value)}
-              style={
-                cardImage
-                  ? {
-                      backgroundImage: `linear-gradient(to bottom, rgba(16,13,9,0.28) 0%, rgba(13,10,6,0.72) 55%, rgba(10,8,5,0.95) 100%), url(${cardImage})`,
-                      backgroundSize: "cover",
-                      backgroundPosition: "center",
-                    }
-                  : undefined
-              }
               className={cn(
-                "group relative flex flex-col items-center gap-3 overflow-hidden rounded-2xl border p-6 text-center transition-all",
+                "group flex min-h-16 items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:outline-none",
                 isActive
-                  ? "elev-1 border-gold/60"
-                  : "border-hairline-strong hover:elev-1 hover:border-gold/45",
-                !cardImage &&
-                  (isActive
-                    ? "bg-gradient-to-b from-gold/15 to-transparent"
-                    : "bg-card/60 hover:bg-gold/5")
+                  ? "elev-1 border-gold/50 bg-surface-2"
+                  : "border-hairline bg-surface-1 hover:border-hairline-strong hover:bg-surface-2"
               )}
             >
-              {bareIcons ? (
-                <SectionIcon
-                  className={cn(
-                    "size-20 drop-shadow-[0_3px_12px_rgba(0,0,0,0.55)]",
-                    isActive ? "text-gold" : "text-muted-foreground group-hover:text-gold"
-                  )}
-                />
-              ) : (
+              <SectionIcon
+                className={cn(
+                  "shrink-0 transition-colors",
+                  bareIcons ? "size-10" : "size-6",
+                  isActive ? "text-gold" : "text-muted-foreground group-hover:text-foreground"
+                )}
+              />
+              <span className="min-w-0">
                 <span
                   className={cn(
-                    "flex size-16 items-center justify-center rounded-2xl border transition-colors",
-                    isActive
-                      ? "border-gold/50 bg-gold/15 text-gold"
-                      : "border-hairline-strong bg-night/40 text-muted-foreground group-hover:text-gold"
-                  )}
-                >
-                  <SectionIcon className="size-8" />
-                </span>
-              )}
-              <span>
-                <span
-                  className={cn(
-                    "block font-heading text-lg font-bold tracking-wide",
-                    isActive ? "text-gold-bright" : "text-foreground"
+                    "block font-heading text-base font-bold tracking-wide",
+                    isActive ? "text-foreground" : "text-foreground/85"
                   )}
                 >
                   {section.label}
                 </span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
+                <span className="block truncate text-xs text-muted-foreground">
                   {section.description}
                 </span>
               </span>
@@ -266,7 +184,7 @@ export function HubShell({
                 onClick={() => onSelect(s.value)}
                 className={cn(
                   "h-1.5 rounded-full transition-all duration-300",
-                  s.value === active ? "w-6 bg-gold" : "w-1.5 bg-gold/30"
+                  s.value === active ? "w-6 bg-gold" : "w-1.5 bg-hairline-strong"
                 )}
               />
             ))}

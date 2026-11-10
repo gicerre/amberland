@@ -17,7 +17,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -622,18 +621,17 @@ export function PanelResources({ storageScope }: { storageScope: string }) {
     inspect({ type: "resource", id: resource.id });
   };
 
-  const shortRest = () => {
-    patchSheet({
-      resources: sheet.resources.map((resource) =>
-        resource.recharge === "SHORT_REST"
-          ? { ...resource, current: resource.max }
-          : resource
-      ),
-    });
-    toast.success("Riposo breve", {
-      description: "Le risorse a riposo breve sono state ricaricate.",
-    });
-  };
+  const shortRest = () =>
+    patchSheet(
+      {
+        resources: sheet.resources.map((resource) =>
+          resource.recharge === "SHORT_REST"
+            ? { ...resource, current: resource.max }
+            : resource
+        ),
+      },
+      { undo: "Riposo breve: risorse ricaricate" }
+    );
 
   const longRest = () => {
     patchSheet(
@@ -648,11 +646,11 @@ export function PanelResources({ storageScope }: { storageScope: string }) {
             : { ...resource, current: resource.max }
         ),
       },
-      { history: makeHistoryEntry("NOTE", "Riposo lungo") }
+      {
+        history: makeHistoryEntry("NOTE", "Riposo lungo"),
+        undo: "Riposo lungo: PF, slot e risorse ricaricati",
+      }
     );
-    toast.success("Riposo lungo", {
-      description: "PF al massimo, slot e risorse ricaricati.",
-    });
   };
 
   return (
