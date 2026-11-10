@@ -225,6 +225,8 @@ function Button({
   }
 
   // ── CSS fallback: ghost / link / asChild / default-icon ───────────────────
+  // `children` è stato estratto dalle props per i rami SVG: va ripassato
+  // qui, altrimenti ghost/link/asChild si renderizzano vuoti.
   const Comp = asChild ? Slot.Root : "button"
   return (
     <Comp
@@ -233,7 +235,9 @@ function Button({
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
-    />
+    >
+      {children}
+    </Comp>
   )
 }
 
