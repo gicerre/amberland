@@ -631,3 +631,16 @@ export function isHiddenFromPlayers(entity: Entity): boolean {
 export function isLockedEntity(entity: Entity): boolean {
   return entity.visibility === "MASTER_ONLY" && Boolean(entity.unlockAfterId);
 }
+
+/**
+ * Segreti pronti alla rivelazione: voci bloccate la cui quest di sblocco è
+ * completata. Unica definizione per Preparazione e Tavolo di regia.
+ */
+export function readyToReveal(entities: Entity[]): Entity[] {
+  const byId = new Map(entities.map((entity) => [entity.id, entity]));
+  return entities.filter((entity) => {
+    if (!isLockedEntity(entity) || !entity.unlockAfterId) return false;
+    const target = byId.get(entity.unlockAfterId);
+    return target?.type === "quest" && target.fields.status === "COMPLETED";
+  });
+}

@@ -413,6 +413,111 @@ nell'Albo per un giocatore (stesso codice di `/pg`, verificato lì).
 Atlante (luoghi collegati in cima). Si fanno con `usePcLinkedIds` +
 `PcLinkBadge`, senza logiche nuove.
 
+### Blocco 3 — D-19 Master/Admin (10 nov 2026)
+
+**Analisi dell'esistente**: `/home` era una panoramica generica con 7
+"collegamenti rapidi" che duplicavano la navigazione; `/master` (Sala del
+Master) già faceva preparazione: creazione, segreti pronti, compendio;
+`/admin` gestisce gli account. Guardie: `RoleGate` su `/master`
+(MASTER+ADMIN) e `/admin` (solo ADMIN), più le Rules (`isMaster()`
+include ADMIN; `isAdmin()` solo ADMIN). `/commercio` è un segnaposto senza
+dati e senza `RoleGate` (link visibile solo a Master/Admin).
+
+**Fatto: un solo ambiente "Regia", due contesti**
+- Navigazione: per MASTER/ADMIN il gruppo **Regia** sostituisce
+  "Personale": *Tavolo di regia* (`/home`, sintesi e sessione),
+  *Preparazione* (`/master`), Commercio, Obiettivi e diario. È la quinta
+  tab della bottom bar. "Personale" resta per PLAYER e VISITOR.
+- **Amministrazione** separata e solo ADMIN ("Account e ruoli"): Master e
+  Admin non sono equivalenti; l'Admin vede anche Regia perché è anche
+  Master per le Rules.
+- **Tavolo di regia** (`/home` per Master/Admin): striscia del party
+  (PF, CA, condizioni, indebolimento, "A terra"; stesso linguaggio e stesse
+  soglie della vista del giocatore tramite `hpStatus`), quest in corso,
+  promemoria dei segreti pronti (la rivelazione resta in Preparazione) e
+  ultime modifiche. Un tocco su un PG apre `/pg?pg=` in "Vista del
+  Master": è il contesto di sessione, senza una seconda dashboard.
+- Rimossi i collegamenti rapidi della home (duplicavano la navigazione).
+- `readyToReveal()` nel registry: unica definizione per home e
+  Preparazione.
+- PF massimi non impostati: stato neutro ("non impostati"), non più
+  allarme rosso (vale anche per `/pg`).
+
+**Separazione delle informazioni riservate**
+- La striscia legge solo i PG del party (`usePartyCharacters`), con la
+  query abilitata solo per `isMaster`, e il componente non viene montato
+  per gli altri ruoli. Non legge `private/master` (note, segreti, schede
+  riservate degli NPC).
+- L'autorità resta nelle Rules: `entities` non pubblici e `private/*` sono
+  leggibili solo da `isMaster()`. La UI non sostituisce i controlli.
+- Promemoria dei segreti: calcolato su `useAllEntities`, che per i non
+  Master filtra già per visibilità; il pannello è comunque montato solo
+  per il Master.
+
+**Verificato nell'app (account Admin)**: Tavolo di regia a 1568, 820 e
+390 px; bottom bar con "Regia" attiva su `/home` e `/master`; sidebar con
+Regia e Amministrazione; tocco sulla striscia → `/pg?pg=` in "Vista del
+Master".
+
+**Non verificato**: la vista di un **MASTER non Admin** e di
+PLAYER/VISITOR su `/home` (serve un account per ruolo). Verificato nel
+codice: gruppi filtrati per ruolo, `RoleGate` e query abilitate solo per
+`isMaster`.
+
+### Test ancora aperti (non considerarli verificati)
+
+| Test | Perché è aperto | Cosa serve |
+| --- | --- | --- |
+| Wizard rimandabile | Nessun account PLAYER senza PG | Un account di prova PLAYER |
+| Cambio fra più PG / PG attivo condiviso | Nessun account con ≥ 2 PG | Un PLAYER con due PG |
+| Viste per ruolo (MASTER non Admin, PLAYER, VISITOR) | Si è provato solo con un Admin | Un account per ruolo |
+| Dispositivi fisici | Prove in iframe 390/820 px | Telefono e tablet reali al tavolo |
+| `party_items` / `purses` / `item_log` | Regole non pubblicate (vedi sotto) | Pubblicazione delle Rules |
+
+### Permessi di `party_items`, `purses`, `item_log` (proposta)
+
+Non sono policy RLS ma **Firestore Security Rules**, pubblicate per tutto
+il progetto Firebase (condiviso da `main` in produzione e da questo
+branch). L'errore "Missing or insufficient permissions" nasce dal fatto
+che le regole delle tre collezioni esistono solo nel `firestore.rules`
+locale: la versione pubblicata è precedente e le nega per default.
+
+**Attenzione**: il `firestore.rules` di questo branch **non contiene più**
+le regole del Combat System (`battles` e sottocollezioni,
+`battle_templates`), che `main` usa ancora. Pubblicarlo ora
+**romperebbe le battaglie in produzione**.
+
+Correzione proposta (da decidere, nulla è stato pubblicato):
+1. Aggiungere temporaneamente a `firestore.rules` di questo branch, nella
+   sezione LEGACY, i blocchi `battles` e `battle_templates` presi da
+   `main` (come già fatto per `bag_items`/`inventory_items`).
+2. Pubblicare con `npm run deploy:rules` e verificare `/pg` (zaino) e il
+   Party (oggetti e tesoro).
+3. Togliere i blocchi legacy dopo il merge e la migrazione
+   (`npm run migrate:inventory`, prima in anteprima).
+Le regole delle nuove collezioni in sé sono coerenti con D-10…D-12:
+lettura a ogni utente autenticato, scrittura ai contributor (non
+VISITOR) con validazione di quantità, monete e collocazione; cancellazione
+delle borse e modifica del log solo al Master.
+
+### GateGuard (analisi, nessuna modifica)
+
+Hook: `~/.claude/plugins/cache/ecc/ecc/2.2.1/scripts/hooks/gateguard-fact-force.js`
+(`pre:edit-write` e `pre:bash`). Controlli ridondanti osservati:
+1. **Primo tocco di un file** nello scratchpad di sessione
+   (`C:/Users/gcerr/AppData/Local/Temp/claude/**`): script di verifica e
+   copie temporanee, dove "chi importa questo file" non ha senso.
+2. La dichiarazione richiesta va in un turno separato anche quando è già
+   scritta nello stesso messaggio della modifica (doppio passaggio per
+   ogni nuovo file).
+3. Comandi su `scratchpad\build-copy` classificati come distruttivi.
+
+Proposta mirata: `GATEGUARD_EXEMPT_GLOBS="C:/Users/gcerr/AppData/Local/Temp/claude/**"`
+(glob assoluto, supportato dal hook): esenta **solo** il primo tocco
+Edit/Write nello scratchpad; i controlli su `src/`, `docs/` e quelli sui
+comandi distruttivi restano attivi. Per il punto 3, aggiornare la copia
+di build con `robocopy /MIR` invece di cancellarla e ricrearla.
+
 ---
 
 ## Prossimi passi proposti (dopo il confronto)

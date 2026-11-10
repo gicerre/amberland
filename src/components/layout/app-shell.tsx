@@ -34,7 +34,7 @@ import { UserMenu } from "./user-menu";
 function MobileBottomNav() {
   const pathname = usePathname();
   const { role } = useAuth();
-  const activeGroupId = getActiveGroupId(pathname);
+  const activeGroupId = getActiveGroupId(pathname, role);
 
   return (
     /* Bottom bar Obsidian (V3 §9): vetro satinato, icona 24 + label 11px

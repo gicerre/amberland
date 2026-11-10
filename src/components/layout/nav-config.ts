@@ -129,6 +129,7 @@ export const NAV_GROUPS: NavGroup[] = [
     id: "personale",
     label: "Personale",
     icon: BookMarked,
+    roles: ["PLAYER", "VISITOR"],
     hideInBottomBarFor: ["PLAYER"],
     activePaths: ["/home", "/area-personale"],
     entries: [
@@ -136,24 +137,41 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: "Obiettivi e diario", href: "/area-personale", icon: BookMarked },
     ],
   },
+  /* Regia (D-21): un solo ambiente per il Master, con due contesti
+   * riconoscibili — la sintesi/sessione (Tavolo di regia) e la
+   * preparazione (Sala del Master). Nessuna dashboard duplicata. */
+  {
+    id: "regia",
+    label: "Regia",
+    icon: Crown,
+    roles: ["MASTER", "ADMIN"],
+    activePaths: ["/home", "/master", "/commercio", "/area-personale"],
+    entries: [
+      {
+        label: "Tavolo di regia",
+        href: "/home",
+        icon: LayoutDashboard,
+        tagline: "Party e campagna, in sessione",
+      },
+      {
+        label: "Preparazione",
+        href: "/master",
+        icon: Crown,
+        tagline: "Crea, collega, rivela",
+      },
+      { label: "Commercio", href: "/commercio", icon: Coins },
+      { label: "Obiettivi e diario", href: "/area-personale", icon: BookMarked },
+    ],
+  },
 ];
 
-/** Sezione di gestione, filtrata per ruolo. */
+/**
+ * Amministrazione della piattaforma (account e ruoli): solo ADMIN, separata
+ * dalla gestione della campagna (Master e Admin non sono equivalenti).
+ */
 export const MANAGEMENT_NAV: NavEntry[] = [
   {
-    label: "Commercio",
-    href: "/commercio",
-    icon: Coins,
-    roles: ["ADMIN", "MASTER"],
-  },
-  {
-    label: "Sala del Master",
-    href: "/master",
-    icon: Crown,
-    roles: ["ADMIN", "MASTER"],
-  },
-  {
-    label: "Amministrazione",
+    label: "Account e ruoli",
     href: "/admin",
     icon: Shield,
     roles: ["ADMIN"],
@@ -183,8 +201,12 @@ export function homeFor(role: Role | null | undefined): string {
  * Restituisce l'id del gruppo attivo in base al pathname corrente.
  * Usato dalla bottom nav mobile per evidenziare la tab.
  */
-export function getActiveGroupId(pathname: string): string | null {
-  for (const group of NAV_GROUPS) {
+export function getActiveGroupId(
+  pathname: string,
+  role: Role | null = null
+): string | null {
+  // Solo i gruppi del ruolo: "Personale" e "Regia" condividono /home.
+  for (const group of groupsFor(role)) {
     if (group.activePaths.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
       return group.id;
     }

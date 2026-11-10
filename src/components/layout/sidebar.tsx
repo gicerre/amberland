@@ -253,7 +253,7 @@ export function SidebarContent({
             <>
               <GroupDivider />
               <p className="nav-group-label">
-                Gestione
+                Amministrazione
               </p>
               <ul className="space-y-0.5">
                 {managementEntries.map((entry) => (

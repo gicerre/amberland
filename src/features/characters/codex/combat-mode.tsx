@@ -37,7 +37,7 @@ import { CONDITION_KIND_STYLES, formatModifier } from "../constants";
 import { useCodex } from "./codex-context";
 import { ArsenalTab, MagicTab, StatsTab, StatusTab } from "./combat-tabs";
 import { Counter } from "./combat-ui";
-import { damagePatch, healPatch, toAmount } from "./derive";
+import { damagePatch, healPatch, hpStatus, toAmount } from "./derive";
 
 /* ============================================================
  * Vista da tavolo — il personaggio mentre si gioca.
@@ -197,10 +197,7 @@ export function CombatScreen({
     setPrevHp(currentHp);
   }
 
-  const pct = maxHp > 0 ? Math.max(0, Math.min(100, (currentHp / maxHp) * 100)) : 0;
-  const low = pct <= 25;
-  const mid = pct > 25 && pct <= 50;
-  const down = currentHp <= 0 && maxHp > 0;
+  const { pct, low, down, barColor } = hpStatus(currentHp, maxHp);
 
   const applyDamage = () => {
     const amount = toAmount(damage);
@@ -236,11 +233,6 @@ export function CombatScreen({
       .getElementById(id)
       ?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
 
-  const barColor = low
-    ? "bg-crimson-bright"
-    : mid
-      ? "bg-ember-bright"
-      : "bg-verdant-bright";
 
   return (
     <div>

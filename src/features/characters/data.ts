@@ -387,6 +387,31 @@ export function useCharacters(enabled = true) {
   return useEntitiesByType("character", enabled);
 }
 
+/**
+ * PG del party con la scheda completa: la striscia del Tavolo di regia.
+ * SOLO per il Master (le Rules lo consentono comunque solo a lui per le
+ * voci non pubbliche). Interroga i soli membri del party, non tutti i
+ * personaggi, e si aggiorna ogni 30 s mentre la pagina è in primo piano.
+ */
+export function usePartyCharacters() {
+  const { isMaster } = useAuth();
+  return useQuery({
+    queryKey: [ENTITIES_KEY, "partyCharacters"],
+    enabled: isMaster,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    queryFn: async () =>
+      sortByName(
+        (
+          await entityService.list(
+            where("type", "==", "character"),
+            where("fields.partyMember", "==", true)
+          )
+        ).filter((entity) => entity.fields.kind === "PC")
+      ),
+  });
+}
+
 export interface PlayerOption {
   id: string;
   username: string;
