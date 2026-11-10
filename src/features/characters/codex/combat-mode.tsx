@@ -139,7 +139,9 @@ export function CombatScreen({
       {/* ════ Testata sticky: identità, PF, difese, condizioni, schede ════ */}
       <header
         className={cn(
-          "glass sticky z-30 -mx-3 border-x-0 border-t-0 border-b border-hairline sm:-mx-5 lg:mx-0 lg:rounded-b-xl lg:border-x",
+          // Vetro quasi opaco: i numeri grandi che scorrono sotto non devono
+          // confondersi con nome e PF della testata.
+          "glass sticky z-30 -mx-3 border-x-0 border-t-0 border-b border-hairline bg-background/95! sm:-mx-5 lg:mx-0 lg:rounded-b-xl lg:border-x",
           stickyClassName
         )}
       >

@@ -85,11 +85,47 @@ export interface PatchOptions {
    * soli campi toccati, così l'annullamento non tocca il resto.
    */
   undo?: string;
+  /** Uso interno dell'annullamento: toglie dallo storico la voce con questo id. */
+  removeHistoryId?: string;
 }
 
 interface UndoStep {
   label: string;
+  /** Valori dei campi toccati PRIMA dell'azione (cosa ripristinare). */
   restore: Partial<CharacterSheet>;
+  /** Valori DOPO l'azione: se la scheda non li ha più, qualcuno l'ha
+   *  modificata nel frattempo e l'annullamento sarebbe una sovrascrittura. */
+  expected: Partial<CharacterSheet>;
+  /** Voce di storico aggiunta dall'azione (es. riposo lungo). */
+  historyId?: string;
+}
+
+/**
+ * Confronto strutturale dei valori della scheda (dati JSON puri).
+ * Indipendente dall'ordine delle chiavi: Firestore restituisce le mappe
+ * in ordine alfabetico, la UI le scrive in un altro.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a === null || b === null) {
+    // undefined e campo assente sono la stessa cosa dopo il salvataggio.
+    return (a ?? null) === (b ?? null);
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => sameValue(item, b[index]))
+    );
+  }
+  if (typeof a === "object" && typeof b === "object") {
+    const recordA = a as Record<string, unknown>;
+    const recordB = b as Record<string, unknown>;
+    const keys = new Set([...Object.keys(recordA), ...Object.keys(recordB)]);
+    return [...keys].every((key) => sameValue(recordA[key], recordB[key]));
+  }
+  return false;
 }
 
 /** Oltre questo numero i passi più vecchi si perdono (sessione di gioco). */
@@ -334,16 +370,27 @@ export function CodexProvider({
       latestSheetRef.current = nextSheet;
 
       if (options?.undo) {
+        const keys = Object.keys(patch) as (keyof CharacterSheet)[];
         const restore = Object.fromEntries(
-          Object.keys(patch).map((key) => [key, base[key as keyof CharacterSheet]])
+          keys.map((key) => [key, base[key]])
+        ) as Partial<CharacterSheet>;
+        const expected = Object.fromEntries(
+          keys.map((key) => [key, nextSheet[key]])
         ) as Partial<CharacterSheet>;
         const stack = undoStackRef.current;
-        stack.push({ label: options.undo, restore });
+        stack.push({
+          label: options.undo,
+          restore,
+          expected,
+          historyId: options.history?.id,
+        });
         if (stack.length > UNDO_LIMIT) stack.shift();
         setUndoLabel(options.undo);
         toast(options.undo, {
           id: UNDO_TOAST_ID,
-          duration: 5000,
+          // Abbastanza per accorgersi dell'errore al tavolo; nel Codex il
+          // toast è l'unico modo per annullare.
+          duration: 8000,
           action: { label: "Annulla", onClick: () => undoRef.current() },
         });
       }
@@ -373,6 +420,11 @@ export function CodexProvider({
           options.history,
         ];
       }
+      if (options?.removeHistoryId) {
+        payload.history = (payload.history ?? entity.history ?? []).filter(
+          (entry) => entry.id !== options.removeHistoryId
+        );
+      }
 
       saveMutate(payload, {
         onSuccess: () => {
@@ -389,15 +441,65 @@ export function CodexProvider({
     [canEdit, entity, saveMutate, triggerCelebration]
   );
 
-  const undo = useCallback(() => {
-    const step = undoStackRef.current.pop();
+  const pendingRef = useRef(false);
+  pendingRef.current = save.isPending;
+  const undoBusyRef = useRef(false);
+
+  /**
+   * Annulla l'ultima azione SOLO se la scheda ha ancora i valori che
+   * l'azione aveva scritto. Con un salvataggio in corso fa fede la scheda
+   * locale; altrimenti si rilegge quella sul server, così una modifica
+   * fatta nel frattempo (altra vista, altro utente) non viene sovrascritta.
+   */
+  const undo = useCallback(async () => {
     const stack = undoStackRef.current;
-    setUndoLabel(stack.length > 0 ? stack[stack.length - 1].label : null);
-    if (!step) return;
-    patchSheet(step.restore);
-    toast(`Annullato: ${step.label}`, { id: UNDO_TOAST_ID, duration: 2500 });
-  }, [patchSheet]);
-  undoRef.current = undo;
+    const step = stack[stack.length - 1];
+    if (!step || undoBusyRef.current) return;
+    undoBusyRef.current = true;
+    try {
+      let current = latestSheetRef.current;
+      if (!pendingRef.current) {
+        const key = isPC ? entityKey : privateKey;
+        await queryClient.refetchQueries({ queryKey: key, exact: true });
+        if (isPC) {
+          const fresh = queryClient.getQueryData<Entity | null>(key);
+          if (fresh?.sheet) current = normalizeSheet(fresh.sheet);
+        } else {
+          const fresh = queryClient.getQueryData<EntityPrivate>(key);
+          if (fresh?.reservedSheet) current = normalizeSheet(fresh.reservedSheet);
+        }
+        if (!pendingRef.current) latestSheetRef.current = current;
+      }
+
+      const unchanged = (Object.keys(step.expected) as (keyof CharacterSheet)[]).every(
+        (key) => sameValue(current[key], step.expected[key])
+      );
+      if (!unchanged) {
+        // Le azioni più vecchie poggiano su uno stato che non c'è più.
+        undoStackRef.current = [];
+        setUndoLabel(null);
+        // Nuovo toast (non un aggiornamento): non deve ereditare "Annulla".
+        toast.dismiss(UNDO_TOAST_ID);
+        toast.error("Impossibile annullare", {
+          description:
+            "La scheda è stata modificata nel frattempo. Correggi il valore a mano.",
+        });
+        return;
+      }
+
+      stack.pop();
+      setUndoLabel(stack.length > 0 ? stack[stack.length - 1].label : null);
+      patchSheet(step.restore, { removeHistoryId: step.historyId });
+      toast.dismiss(UNDO_TOAST_ID);
+      toast(`Annullato: ${step.label}`, { duration: 2500 });
+    } finally {
+      undoBusyRef.current = false;
+    }
+    // entityKey/privateKey derivano da entity.id e isMaster.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPC, entity.id, isMaster, queryClient, patchSheet]);
+  const triggerUndo = useCallback(() => void undo(), [undo]);
+  undoRef.current = triggerUndo;
 
   const patchFields = useCallback(
     (fields: Record<string, FieldValue>) => {
@@ -582,7 +684,7 @@ export function CodexProvider({
       canEdit,
       saving: save.isPending,
       patchSheet,
-      undo,
+      undo: triggerUndo,
       undoLabel,
       patchFields,
       items,
@@ -614,7 +716,7 @@ export function CodexProvider({
       canEdit,
       save.isPending,
       patchSheet,
-      undo,
+      triggerUndo,
       undoLabel,
       patchFields,
       inspect,

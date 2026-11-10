@@ -324,10 +324,57 @@ e poi `-- --apply`, provare `/pg` al tavolo.
 
 Domande ancora aperte: verifica della vista da tavolo in una sessione reale;
 D-19 giocatore (blocco 2) e Master/Admin (blocco 3). **Multi-campagna**:
-il modello dati oggi ha **una sola campagna** (nessuna entità "campagna");
-la richiesta di D-20 è coperta per i PG multipli, non per le campagne
-multiple, che richiederebbero un cambio di schema da decidere a parte.
-Annullare un riposo lungo non toglie la voce "Riposo lungo" dallo storico.
+il modello dati oggi ha **una sola campagna** (nessuna entità "campagna").
+Resta un'**evoluzione futura** documentata: nessun cambio di schema ora,
+e la nuova UI non deve dare per scontata la campagna unica oltre il
+necessario (i PG multipli invece vanno gestiti, D-20).
+
+### Verifica del blocco 1 (10 nov 2026)
+
+Prove eseguite **nell'app in esecuzione** (dev server, Chrome, account
+Master/Admin) su un PNG completo di prova "Prova UX (temporaneo)",
+visibile solo al Master, creato apposta e da eliminare a fine verifiche.
+Nessun PG reale è stato modificato.
+
+| Area | Esito | Come |
+| --- | --- | --- |
+| Undo PF (danno/cura), PF temporanei, slot | ✅ | Sequenze di azioni annullate in ordine inverso fino allo stato iniziale; toast e pulsante sotto i PF |
+| Undo risorse, ispirazione, indebolimento, condizioni | ✅ | Ogni azione annullata singolarmente |
+| Undo riposo lungo | ✅ | Da PF 25/30, slot 2/3, risorsa 0/1: riposo → tutto pieno + voce di storico; annulla → valori ripristinati **e voce di storico rimossa** |
+| Persistenza | ✅ | Ricaricamento della pagina: i valori salvati restano |
+| Conflitti | ✅ | Modifica fatta in una seconda scheda → l'annullamento nella prima viene **rifiutato** ("Impossibile annullare"), la scheda mostra lo stato del server, la pila si svuota |
+| Falsi conflitti (ordine chiavi Firestore) | ✅ | Annullamento dopo il giro sul server riuscito su condizioni e slot |
+| Condizioni 5e + personalizzate | ✅ | Selettore (laterale su desktop, dal basso su telefono), regole visibili in scheda, chip in testata |
+| Codex → `/pg?pg=<id>` | ✅ | Anche per un PNG completo (scheda riservata del Master) e per un PG di un altro utente (sola lettura verificata) |
+| Quest in corso in `/pg` | ✅ | 4 quest + link "Tutte le quest in corso" |
+| Party / Area Personale | ✅ | Sezioni nell'URL, layout desktop/tablet/telefono |
+| Refetch al ritorno (D-18) | ✅ | Modifica in una scheda; nell'altra, all'evento `visibilitychange` i dati si aggiornano |
+| Typecheck, lint, build | ✅ | Build in copia isolata (mai nella cartella del dev server) |
+
+**Correzioni nate dalla verifica**
+- L'undo controlla che i campi abbiano ancora i valori scritti dall'azione
+  (rilettura dal server se non ci sono salvataggi in corso): se no, rifiuta.
+  Confronto indipendente dall'ordine delle chiavi.
+- Annullare un'azione che aveva aggiunto una voce di storico (riposo lungo)
+  la rimuove, per id.
+- Il toast "Annullato" non eredita più il pulsante "Annulla" del toast
+  precedente; durata del toast con azione 5 → 8 s.
+- HubShell desktop: sezioni in colonna accanto al pannello di contesto
+  (prima restava un vuoto a sinistra).
+- Testata sticky di `/pg` quasi opaca: i PF grandi non si leggono più sotto il nome.
+- Area Personale: `bg_personal.webp` non esiste; si usa il fondo neutro.
+
+**Non verificato (e perché)**
+- **Wizard rimandabile**: serve un account PLAYER senza personaggio; non
+  ne ho e non posso creare account. Verificato solo il codice.
+- **Tablet e telefono reali**: provati in iframe 390/820 px. In iframe la
+  barra collassata della ListPageHero compare subito (limite di
+  IntersectionObserver negli iframe); a piena pagina si comporta bene.
+- **Zaino in `/pg`**: dipende da `party_items`/`purses`, le cui Rules non
+  sono ancora pubblicate (errore di permessi atteso).
+- **Concorrenza stretta**: tra la rilettura e la scrittura dell'undo resta
+  una finestra di pochi ms; i salvataggi della scheda in generale sono
+  "ultimo che scrive vince" (comportamento preesistente, non peggiorato).
 
 ---
 

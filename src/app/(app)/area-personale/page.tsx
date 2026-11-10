@@ -59,8 +59,8 @@ function PersonalArea() {
   return (
     <>
       {/* Stesso schema del Party (D-17): hero compatto + HubShell */}
+      {/* Nessuna illustrazione dedicata ancora: fondo neutro della hero. */}
       <ListPageHero
-        src="/images/bg_personal.webp"
         alt="Area Personale"
         accent="var(--gold)"
         eyebrow="Il tomo privato"

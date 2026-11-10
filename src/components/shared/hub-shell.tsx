@@ -81,7 +81,15 @@ export function HubShell({
 
   return (
     <div className="space-y-5">
-      {headerPanel && <div className="lg:ml-auto lg:max-w-sm">{headerPanel}</div>}
+      {/* Desktop: sezioni in colonna a sinistra, pannello di contesto a
+          destra, stessa altezza (niente vuoti). Sotto lg: impilati. */}
+      <div
+        className={cn(
+          "space-y-5 lg:space-y-0",
+          headerPanel && "lg:grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-5"
+        )}
+      >
+      {headerPanel && <div className="lg:order-2">{headerPanel}</div>}
 
       {/* Nav mobile: pill-tab compatte */}
       <div className="sm:hidden">
@@ -122,7 +130,15 @@ export function HubShell({
       </div>
 
       {/* Nav tablet/desktop: schede orizzontali compatte */}
-      <div role="tablist" aria-label="Sezioni" className={cn("hidden gap-3 sm:grid", cols)}>
+      <div
+        role="tablist"
+        aria-label="Sezioni"
+        className={cn(
+          "hidden gap-3 sm:grid lg:order-1",
+          cols,
+          headerPanel && "lg:auto-rows-fr lg:grid-cols-1"
+        )}
+      >
         {sections.map((section) => {
           const SectionIcon = section.icon;
           const isActive = section.value === active;
@@ -163,6 +179,7 @@ export function HubShell({
             </button>
           );
         })}
+      </div>
       </div>
 
       {/* Sezione attiva — swipe gesture su mobile */}
