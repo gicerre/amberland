@@ -10,6 +10,8 @@ export interface Run {
   text: string;
   bold?: boolean;
   italic?: boolean;
+  /** La voce del mondo citata: chi impagina può rimandare alla sua pagina. */
+  entity?: string;
 }
 
 export interface Block {
@@ -36,8 +38,9 @@ function splitBold(text: string, marks: Omit<Run, "text">): Run[] {
 function inlineRuns(node: RichNode): Run[] {
   if (node.type === "hardBreak") return [{ text: "\n" }];
   if (node.type === "mention") {
-    const label = (node.attrs as { label?: unknown } | undefined)?.label;
-    return typeof label === "string" ? [{ text: label }] : [];
+    const { id, label } = (node.attrs ?? {}) as { id?: unknown; label?: unknown };
+    if (typeof label !== "string") return [];
+    return [{ text: label, ...(typeof id === "string" ? { entity: id } : {}) }];
   }
   if (typeof node.text === "string") {
     const marks = (node.marks as { type?: string }[] | undefined) ?? [];

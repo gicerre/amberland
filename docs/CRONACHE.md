@@ -116,6 +116,14 @@ personaggio o la creatura citati nel titolo («Nota di Symlick: …», «Lettere
 Gaspar: …»), altrimenti il personaggio di chi l'ha scritta. Ogni altra nota non
 ha firma. Nel Diario di Campagna l'autore si vede ancora.
 
+**Collegamenti nell'esportazione.** I legami, le citazioni «@» e i titoli dei
+seguiti rimandano alla pagina che presenta la voce (`targetsOf` in
+`export/model.ts`); se non è nel documento, alla prima che ne parla, altrimenti
+restano testo. In fondo, l'«Indice dei nomi» (`namesOf`) elenca ogni voce una
+volta sola, per gruppi: party, personaggi, bestiario, luoghi, eventi, missioni,
+oggetti, fazioni, sessioni, note. Vale per PDF, Word ed EPUB; nella stampa i
+nomi non sono colorati.
+
 **Collegamenti delle pagine a mano.** A margine, per tipo, con etichetta
 facoltativa; una `@menzione` li aggiunge da sola.
 

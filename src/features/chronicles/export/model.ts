@@ -7,6 +7,7 @@ import {
   itemCategory,
   itemName,
   milestoneSentence,
+  recordSourceId,
   type BookCategory,
   type BookRecord,
   type PageItem,
@@ -14,7 +15,7 @@ import {
 } from "../book";
 import { outcomeOf, passageLines, readFacts, type Fact, type LongFact } from "../facts";
 import { layBook } from "../sheets";
-import { toBlocks, type Block } from "../text";
+import { fold, toBlocks, type Block, type Run } from "../text";
 
 /* ============================================================
  * Il libro come documento — funzioni PURE. Un solo modello per PDF, Word,
@@ -37,6 +38,11 @@ export interface Article {
   key: string;
   manual: boolean;
   category: BookCategory;
+  /** La voce del mondo di cui parla, se ne ha una. */
+  entityId: string | null;
+  /** È la pagina che la presenta: qui portano i legami e l'indice. */
+  presents: boolean;
+  party: boolean;
   /** Entra nell'indice dei nomi: non è il seguito di un'altra voce. */
   standalone: boolean;
   /** Comincia un foglio nuovo, invece di seguire la registrazione prima. */
@@ -51,7 +57,7 @@ export interface Article {
   blocks: Block[];
   passages: { label: string; blocks: Block[] }[];
   gallery: string[];
-  links: string;
+  links: Run[];
   tags: string;
   signature: string;
 }
@@ -77,10 +83,12 @@ const passage = ({ label, value }: LongFact) => {
   };
 };
 
-const linkLine = (links: RecordLink[]) =>
-  links
-    .map(({ name, label }) => (label ? `${name} (${label.toLowerCase()})` : name))
-    .join(" · ");
+const linkLine = (links: RecordLink[]): Run[] =>
+  links.flatMap(({ id, name, label }, index) => [
+    ...(index > 0 ? [{ text: " · " }] : []),
+    { text: name, entity: id },
+    ...(label ? [{ text: ` (${label.toLowerCase()})` }] : []),
+  ]);
 
 type Content = Partial<Omit<Article, "kind" | "key">>;
 
@@ -212,6 +220,12 @@ export function composeBook({
       key: item.key,
       manual: item.kind === "page",
       category: itemCategory(item),
+      entityId: item.kind === "page" ? item.page.id : recordSourceId(item),
+      presents: item.kind === "page" || item.kind === "declaration",
+      party:
+        item.kind !== "page" &&
+        "source" in item &&
+        (item.source.fields.kind === "PC" || item.source.fields.partyMember === true),
       standalone: !["milestone", "history"].includes(item.kind),
       newPage: index === 0,
       depth: sheet.chapterId === null ? 0 : inSection ? 2 : 1,
@@ -223,7 +237,7 @@ export function composeBook({
       blocks: [],
       passages: [],
       gallery: [],
-      links: "",
+      links: [],
       tags: "",
       signature: "",
       ...contentOf(item),
@@ -235,13 +249,76 @@ export function composeBook({
 export const inContents = (part: Part) =>
   part.kind === "opening" || part.manual || part.standalone;
 
+/**
+ * Dove portano i legami e le citazioni: la pagina che presenta la voce o, se
+ * non è nel documento, la prima che ne parla.
+ */
+export function targetsOf(parts: Part[]): Map<string, Article> {
+  const targets = new Map<string, Article>();
+  for (const part of parts) {
+    if (part.kind === "opening" || !part.entityId) continue;
+    const known = targets.get(part.entityId);
+    if (!known || (part.presents && !known.presents)) {
+      targets.set(part.entityId, part);
+    }
+  }
+  return targets;
+}
+
+export const NAMES_TITLE = "Indice dei nomi";
+
+const NAME_GROUPS: { label: string; holds: (part: Article) => boolean }[] = [
+  { label: "Il Party", holds: ({ party }) => party },
+  ...(
+    [
+      ["Personaggi", ["character"]],
+      ["Bestiario", ["creature"]],
+      ["Luoghi", ["world", "region", "city", "location"]],
+      ["Eventi", ["event"]],
+      ["Missioni", ["quest"]],
+      ["Oggetti", ["item"]],
+      ["Fazioni", ["faction"]],
+      ["Sessioni", ["session"]],
+      ["Note del Diario", ["note"]],
+    ] as [string, BookCategory[]][]
+  ).map(([label, categories]) => ({
+    label,
+    holds: ({ category }: Article) => categories.includes(category),
+  })),
+];
+
+/** L'indice in fondo al libro: ogni voce una volta sola, in ordine alfabetico. */
+export function namesOf(parts: Part[]): { label: string; entries: Article[] }[] {
+  const targets = targetsOf(parts);
+  const groups = NAME_GROUPS.map(({ label }) => ({ label, entries: [] as Article[] }));
+  const groupOf = (part: Article) =>
+    groups[NAME_GROUPS.findIndex(({ holds }) => holds(part))]?.entries;
+
+  for (const part of targets.values()) {
+    if (!part.manual) groupOf(part)?.push(part);
+  }
+  // Senza una scheda l'unico segno di riconoscimento è il nome. Due note
+  // con lo stesso titolo restano invece due note.
+  for (const part of parts) {
+    if (part.kind === "opening" || part.entityId) continue;
+    const entries = groupOf(part);
+    const listed =
+      part.category !== "note" &&
+      entries?.some((other) => fold(other.title) === fold(part.title));
+    if (!listed) entries?.push(part);
+  }
+  for (const { entries } of groups) {
+    entries.sort((a, b) => a.title.localeCompare(b.title, "it"));
+  }
+  return groups.filter(({ entries }) => entries.length > 0);
+}
+
 /** Riscrive ogni testo del documento. */
 export function mapText(parts: Part[], write: (text: string) => string): Part[] {
+  const runs = (list: Run[]) =>
+    list.map((run) => ({ ...run, text: write(run.text) }));
   const blocks = (list: Block[]) =>
-    list.map((block) => ({
-      ...block,
-      runs: block.runs.map((run) => ({ ...run, text: write(run.text) })),
-    }));
+    list.map((block) => ({ ...block, runs: runs(block.runs) }));
   return parts.map((part) =>
     part.kind === "opening"
       ? { ...part, title: write(part.title), subtitle: write(part.subtitle) }
@@ -256,7 +333,7 @@ export function mapText(parts: Part[], write: (text: string) => string): Part[] 
             ...passage,
             blocks: blocks(passage.blocks),
           })),
-          links: write(part.links),
+          links: runs(part.links),
           tags: write(part.tags),
           signature: write(part.signature),
         }

@@ -172,7 +172,7 @@ export function ExportDialog({
             Esporta o stampa
           </DialogTitle>
           <DialogDescription className="text-[color:var(--tome-ink-soft)]">
-            Con indice, numeri di pagina e illustrazioni.
+            Con illustrazioni, legami da seguire e indice dei nomi.
           </DialogDescription>
         </DialogHeader>
 

@@ -225,6 +225,7 @@ function fromCard(
       race: card.race,
       class: card.classesSummary,
       status: card.status,
+      partyMember: card.partyMember,
     },
     gallery: card.companion?.imageUrl ? [card.companion.imageUrl] : [],
     tags: [],
