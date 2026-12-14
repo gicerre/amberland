@@ -21,9 +21,9 @@ import { diffWords } from "./diff";
 import { sameValue } from "./merge";
 
 const ORIGINS: Record<VersionOrigin, string> = {
-  book: "dal libro",
-  sheet: "dalla scheda originale",
-  restore: "ripristino",
+  book: "Dal libro",
+  sheet: "Dalla scheda originale",
+  restore: "Ripristino",
 };
 
 function formatWhen(version: Version): string {
@@ -112,7 +112,7 @@ export function HistoryDialog({
                   >
                     <span className="block">{formatWhen(item)}</span>
                     <span className="tome-row-note">
-                      {item.byName}, {ORIGINS[item.origin]}
+                      {ORIGINS[item.origin]}
                     </span>
                   </button>
                 </li>

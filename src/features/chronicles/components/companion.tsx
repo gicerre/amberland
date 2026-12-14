@@ -627,7 +627,6 @@ function TrashPanel({ isMaster }: { isMaster: boolean }) {
               {entry.name || "Senza titolo"}
               <span className="tome-row-note">
                 {entry.type === "note" ? "Nota" : ENTITY_REGISTRY[entry.type]?.label}
-                {entry.byName && `, da ${entry.byName}`}
                 {entry.deletedAt &&
                   `, ${entry.deletedAt.toDate().toLocaleDateString("it-IT")}`}
               </span>

@@ -129,7 +129,7 @@ function passagesOf(item: PageItem | BookRecord): [string, string][] {
     case "note":
       return [
         ["Testo", toText(item.note.content as RichTextValue)],
-        ["Firma", item.note.authorName],
+        ["Firma", item.signature],
         links(item.links),
       ];
   }

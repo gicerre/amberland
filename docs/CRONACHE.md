@@ -15,7 +15,7 @@ Due materiali, mai mescolati:
 | --- | --- | --- |
 | Dove vivono | documenti `type: "chronicle"` | **da nessuna parte**: si leggono dalla fonte |
 | Chi li cambia | Master e Admin, sul foglio | chi può modificare la scheda o la nota, da lì **o dal foglio** |
-| Posizione | `pageOrder` | l'istante in cui la cosa è accaduta |
+| Posizione | `pageOrder` | l'istante in cui la cosa è accaduta, o il posto scelto dal Master |
 
 Il libro è una **vista** (`buildBook` in `book.ts`). Non esiste una copia dei
 dati: cambiata una descrizione, cambia il testo nel punto in cui è scritto,
@@ -74,6 +74,12 @@ In fondo = adesso; fra due fogli = il punto a metà. Le altre pagine non vengono
 toccate. Le pagine precedenti tengono l'ordine ereditato finché la prima
 scrittura, o la migrazione, non lo fissa.
 
+**Posti scelti — `settings/tome`**, `{positions: {chiave: millisecondi}}`. Solo
+le registrazioni spostate a mano; la scheda non cambia. Chi gioca legge il
+documento intero: vi compaiono identificativi, mai nomi o testi. Gli avvenimenti
+successivi di una voce non la precedono mai, a meno che non siano stati spostati
+anche loro.
+
 **Migrazione.** `npm run migrate:chronicles` (anteprima; `-- --apply` per
 scrivere) completa le card dei PG e fissa l'ordine delle pagine. Va applicata
 subito prima del merge: la versione vecchia riscrive le card per intero. Senza,
@@ -95,6 +101,20 @@ Master vede anche le voci nascoste, segnalate.
 **Scrittura delle pagine.** Solo Master e Admin, sul foglio, una pagina alla volta: in fondo
 o fra due fogli qualsiasi. Ogni pagina si modifica, si sposta scegliendo il
 nuovo punto, si mostra o nasconde, si elimina. Le nuove nascono nascoste.
+
+**Riordino.** Solo Master e Admin. «Riordina», o «Sposta» dal menu di una voce,
+apre il libro in un elenco (`order-panel.tsx`): si prende una riga e si sceglie
+fra quali altre due metterla, anche dentro un capitolo. Chiuso l'elenco, il posto
+si può scegliere sul libro, pure a metà foglio. Una voce porta con sé il suo
+seguito se le sta già accanto; la spunta permette di cambiare. Si annulla
+dall'avviso, e «Rimetti nel suo posto originale» toglie il posto scelto.
+
+**Firme.** Il libro appartiene al mondo: nessun nome di account vi compare, né
+nei fogli né nell'esportazione, nella ricerca, nella cronologia o nel cestino.
+Una nota è firmata solo da chi vive nel mondo (`noteSigner` in `book.ts`): il
+personaggio o la creatura citati nel titolo («Nota di Symlick: …», «Lettere di
+Gaspar: …»), altrimenti il personaggio di chi l'ha scritta. Ogni altra nota non
+ha firma. Nel Diario di Campagna l'autore si vede ancora.
 
 **Collegamenti delle pagine a mano.** A margine, per tipo, con etichetta
 facoltativa; una `@menzione` li aggiunge da sola.

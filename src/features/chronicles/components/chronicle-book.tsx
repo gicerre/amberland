@@ -2,6 +2,7 @@
 
 import {
   ArrowUp,
+  ArrowUpDown,
   BookMarked,
   BookOpen,
   Download,
@@ -22,9 +23,15 @@ import { useAuth } from "@/features/auth/auth-provider";
 import { useMyCharacters } from "@/features/characters/data";
 import { HistoryDialog } from "@/features/versions/history-dialog";
 import type { TomeChapter } from "@/types/chronicles";
-import type { Entity } from "@/types/entities";
 
-import type { BookItem, BookRecord, PageItem } from "../book";
+import {
+  followersOf,
+  itemName,
+  sortItems,
+  type BookItem,
+  type BookRecord,
+  type PageItem,
+} from "../book";
 import { useChapterMutations, useChapters } from "../chapters-data";
 import { useBook, usePageMutations } from "../data";
 import { clearHighlight, findOnSheet } from "../locate";
@@ -35,10 +42,12 @@ import {
   chapterByKey,
   layBook,
   openingKey,
+  pointsOf,
   sheetHas,
   sheetKeys,
   slotBetween,
   type BookSlot,
+  type Point,
   type Sheet,
 } from "../sheets";
 import "../tome.css";
@@ -46,6 +55,7 @@ import { ChapterSheet, registerName } from "./chapter-sheet";
 import { Companion, type CompanionTab, type SearchState } from "./companion";
 import { ItemPickerDialog } from "./item-picker";
 import { ChapterForm, OpeningPage, type ContentsLine } from "./opening-page";
+import { OrderPanel, type OrderLine } from "./order-panel";
 import { PageForm } from "./page-form";
 import { ReadingMode } from "./reading-mode";
 import { TomeProvider, type TomeTools } from "./tome-context";
@@ -63,13 +73,27 @@ const REVEAL_TRIES = 50;
 const REVEAL_EVERY_MS = 100;
 
 type Moving =
-  | { kind: "page"; page: Entity }
+  | {
+      kind: "item";
+      item: PageItem | BookRecord;
+      /** Gli avvenimenti successivi della stessa voce, e se vengono con lei. */
+      followers: BookRecord[];
+      together: boolean;
+    }
   | { kind: "chapter"; chapter: TomeChapter };
 
 type Activity =
   | { kind: "edit"; item: PageItem | BookRecord }
   | { kind: "new-page" | "new-chapter"; slot: BookSlot }
   | { kind: "move"; target: Moving };
+
+const movingKey = (moving: Moving) =>
+  moving.kind === "item" ? moving.item.key : openingKey(moving.chapter.id);
+
+const movingKeys = (moving: Moving) =>
+  moving.kind === "item" && moving.together
+    ? [moving.item, ...moving.followers].map(({ key }) => key)
+    : [movingKey(moving)];
 
 function sheetName(sheet: Sheet): string {
   if (sheet.kind === "page") return sheet.item.page.name;
@@ -115,6 +139,7 @@ export function ChronicleBook() {
   >(null);
   const [collecting, setCollecting] = useState<TomeChapter | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [ordering, setOrdering] = useState(false);
   const close = () => setActivity(null);
 
   /* ── I fogli ── */
@@ -315,7 +340,8 @@ export function ChronicleBook() {
 
   const busy = activity !== null;
   const canStart = isMaster && !busy;
-  const afterAll = slotBetween(sheets.at(-1), undefined);
+  const newest = sheets.at(-1);
+  const afterAll = slotBetween(newest && pointsOf(newest).at(-1), undefined);
   const moving = activity?.kind === "move" ? activity.target : null;
 
   const writeNext = () => {
@@ -345,6 +371,109 @@ export function ChronicleBook() {
     }
   };
 
+  /* ── Riordinare ── */
+
+  const points = useMemo(() => numbered.flatMap(pointsOf), [numbered]);
+  const pointByKey = useMemo(
+    () => new Map(points.map((point) => [point.key, point])),
+    [points]
+  );
+
+  const orderLines = useMemo<OrderLine[]>(() => {
+    if (!ordering) return [];
+    const entries = new Map(searchIndex.map((entry) => [entry.key, entry]));
+    const byKey = new Map(chapters.map((item) => [openingKey(item.id), item]));
+    return points
+      .map((point) => {
+        const chapter = byKey.get(point.key);
+        const entry = entries.get(point.key);
+        const nested = point.chapterId !== point.rootId;
+        return {
+          point,
+          name: chapter?.title ?? entry?.name ?? "",
+          rubric: chapter
+            ? nested
+              ? "Sezione"
+              : "Capitolo"
+            : entry?.manual
+              ? "Pagina scritta a mano"
+              : (entry?.rubric ?? ""),
+          number: numbers.get(point.key) ?? 0,
+          depth: (nested ? 1 : 0) + (point.chapterId && !chapter ? 1 : 0),
+        };
+      })
+      .reverse();
+  }, [ordering, points, searchIndex, chapters, numbers]);
+
+  // Si parte dall'elenco: il posto giusto è spesso a molte pagine da qui.
+  const startMoving = (target: Moving) => {
+    setActivity({ kind: "move", target });
+    setOrdering(true);
+  };
+
+  const moveItem = (item: PageItem | BookRecord) => {
+    const followers = followersOf(items ?? [], item);
+    // Insieme solo se stanno già di seguito: un seguito sparso per il libro
+    // racconta momenti diversi, e lì deve restare se non si chiede altro.
+    const places = [item, ...followers].map(({ key }) =>
+      points.findIndex((point) => point.key === key)
+    );
+    const together =
+      followers.length > 0 &&
+      Math.max(...places) - Math.min(...places) === followers.length;
+    startMoving({ kind: "item", item, followers, together });
+  };
+
+  const pick = (key: string) => {
+    const chapter = chapters.find(({ id }) => openingKey(id) === key);
+    const item = items?.filter(isItem).find((candidate) => candidate.key === key);
+    if (chapter) startMoving({ kind: "chapter", chapter });
+    else if (item) moveItem(item);
+  };
+
+  /** Se ciò che si sposta può stare qui; accanto a sé non andrebbe altrove. */
+  const canDrop = (older: Point | undefined, newer: Point | undefined) => {
+    if (!moving) return false;
+    const slot = slotBetween(older, newer);
+    if (moving.kind === "chapter") {
+      const { id } = moving.chapter;
+      return slot.chapterId === null && newer?.rootId !== id && older?.rootId !== id;
+    }
+    const keys = movingKeys(moving);
+    const own = (point: Point | undefined) => !!point && keys.includes(point.key);
+    if (own(older) && own(newer)) return false;
+    return (
+      (!own(older) && !own(newer)) ||
+      slot.chapterId !== (homes.get(movingKey(moving)) ?? null)
+    );
+  };
+
+  const homeOf = (key: string) => homes.get(key) ?? null;
+
+  const drop = (slot: BookSlot) => {
+    if (!moving) return;
+    const done = {
+      onSuccess: () => {
+        close();
+        openAt(movingKey(moving));
+      },
+    };
+    if (moving.kind === "item") {
+      const { item, followers, together } = moving;
+      const group = sortItems([item, ...(together ? followers : [])]).filter(isItem);
+      move.mutate({ items: group, slot, homeOf }, done);
+    } else {
+      editChapter.mutate(
+        {
+          id: moving.chapter.id,
+          changes: { position: positionIn(slot, Date.now()) },
+        },
+        done
+      );
+    }
+  };
+  const dropping = move.isPending || editChapter.isPending;
+
   const tools: TomeTools = {
     reading,
     isMaster,
@@ -353,11 +482,32 @@ export function ChronicleBook() {
     canEdit,
     edit: (item) => setActivity({ kind: "edit", item }),
     stopEditing: close,
-    move: (page) => setActivity({ kind: "move", target: { kind: "page", page } }),
+    move: moveItem,
+    putBack: (item) =>
+      move.mutate(
+        {
+          items: [
+            item,
+            ...followersOf(items ?? [], item).filter(({ placed }) => placed),
+          ],
+          slot: null,
+          homeOf,
+        },
+        { onSuccess: () => openAt(item.key) }
+      ),
+    dropBetween: (olderKey, newerKey) => {
+      const older = pointByKey.get(olderKey);
+      const newer = pointByKey.get(newerKey);
+      return (
+        canDrop(older, newer) && (
+          <div className="tome-seam">{moveHere(slotBetween(older, newer))}</div>
+        )
+      );
+    },
     openHistory: setHistory,
     hrefOf,
     chapters,
-    chapterOf: (key) => homes.get(key) ?? null,
+    chapterOf: homeOf,
     reader,
   };
 
@@ -365,52 +515,18 @@ export function ChronicleBook() {
     <Button
       variant="outline"
       className="min-h-11"
-      disabled={move.isPending || editChapter.isPending}
-      onClick={() => {
-        if (moving?.kind === "page") {
-          const { page } = moving;
-          move.mutate(
-            { page, slot },
-            {
-              onSuccess: () => {
-                close();
-                openAt(page.id);
-              },
-            }
-          );
-        } else if (moving) {
-          const { chapter } = moving;
-          editChapter.mutate(
-            {
-              id: chapter.id,
-              changes: { position: positionIn(slot, Date.now()) },
-            },
-            {
-              onSuccess: () => {
-                close();
-                openAt(openingKey(chapter.id));
-              },
-            }
-          );
-        }
-      }}
+      disabled={dropping}
+      onClick={() => drop(slot)}
     >
-      {moving?.kind === "chapter" ? "Metti qui il capitolo" : "Metti qui la pagina"}
+      {moving?.kind === "chapter" ? "Metti qui il capitolo" : "Metti qui"}
     </Button>
   );
 
   /** Lo spazio fra due fogli (o prima del primo). */
   const seam = (newer: Sheet | undefined, older: Sheet | undefined) => {
-    const slot = slotBetween(older, newer);
-    let canDrop = false;
-    if (moving?.kind === "page") {
-      const beside = newer?.key === moving.page.id || older?.key === moving.page.id;
-      const home = homes.get(moving.page.id) ?? null;
-      canDrop = !beside || slot.chapterId !== home;
-    } else if (moving) {
-      const { id } = moving.chapter;
-      canDrop = slot.chapterId === null && newer?.rootId !== id && older?.rootId !== id;
-    }
+    const newerPoint = newer && pointsOf(newer)[0];
+    const olderPoint = older && pointsOf(older).at(-1);
+    const slot = slotBetween(olderPoint, newerPoint);
     return (
       <div className="tome-seam">
         {canStart && (
@@ -435,7 +551,7 @@ export function ChronicleBook() {
             )}
           </>
         )}
-        {moving && canDrop && moveHere(slot)}
+        {canDrop(olderPoint, newerPoint) && moveHere(slot)}
       </div>
     );
   };
@@ -501,7 +617,7 @@ export function ChronicleBook() {
           total={total}
           contents={contentsOf(sheet)}
           onMove={(chapter) =>
-            setActivity({ kind: "move", target: { kind: "chapter", chapter } })
+            startMoving({ kind: "chapter", chapter })
           }
           onCollect={setCollecting}
         />
@@ -564,10 +680,20 @@ export function ChronicleBook() {
                 </>
               )}
               {canStart && (
-                <Button className="min-h-11" onClick={writeNext}>
-                  <Feather className="size-4" />
-                  Nuova pagina
-                </Button>
+                <>
+                  <Button
+                    variant="ghost"
+                    className="min-h-11 max-sm:px-2"
+                    onClick={() => setOrdering(true)}
+                  >
+                    <ArrowUpDown className="size-4" />
+                    Riordina
+                  </Button>
+                  <Button className="min-h-11" onClick={writeNext}>
+                    <Feather className="size-4" />
+                    Nuova pagina
+                  </Button>
+                </>
               )}
             </div>
           )}
@@ -576,12 +702,18 @@ export function ChronicleBook() {
         {moving && (
           <div role="status" className="tome-moving">
             <p className="min-w-0 flex-1">
-              Scorri e scegli il nuovo posto di «
-              {moving.kind === "page" ? moving.page.name : moving.chapter.title}».
+              Scegli il nuovo posto di «
+              {moving.kind === "item" ? itemName(moving.item) : moving.chapter.title}».
             </p>
-            {(move.isPending || editChapter.isPending) && (
-              <Loader2 className="size-4 animate-spin" />
-            )}
+            {dropping && <Loader2 className="size-4 animate-spin" />}
+            <Button
+              variant="outline"
+              className="min-h-11"
+              onClick={() => setOrdering(true)}
+            >
+              <List className="size-4" />
+              Dall&rsquo;elenco
+            </Button>
             <Button variant="ghost" className="min-h-11" onClick={close}>
               Annulla
             </Button>
@@ -703,6 +835,28 @@ export function ChronicleBook() {
         onOpen={openAt}
       />
 
+      {ordering && (
+        <OrderPanel
+          lines={orderLines}
+          moving={moving && movingKeys(moving)}
+          followers={
+            moving?.kind === "item" && moving.followers.length > 0
+              ? { count: moving.followers.length, together: moving.together }
+              : null
+          }
+          onTogether={(together) => {
+            if (moving?.kind === "item") {
+              setActivity({ kind: "move", target: { ...moving, together } });
+            }
+          }}
+          pending={dropping}
+          canDrop={canDrop}
+          onPick={pick}
+          onDrop={drop}
+          onCancel={close}
+          onClose={() => setOrdering(false)}
+        />
+      )}
       {history && <HistoryDialog target={history} onClose={() => setHistory(null)} />}
       {exporting && items && (
         <ExportDialog

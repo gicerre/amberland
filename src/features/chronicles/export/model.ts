@@ -132,7 +132,7 @@ function contentOf(item: PageItem | BookRecord): Content {
       return {
         blocks: toBlocks(item.note.content as RichTextValue),
         links: linkLine(item.links),
-        signature: item.note.authorName,
+        signature: item.signature,
       };
   }
 }

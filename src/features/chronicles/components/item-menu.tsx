@@ -13,6 +13,7 @@ import {
   SquareArrowOutUpRight,
   Star,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -295,10 +296,16 @@ export function ItemMenu({
                   {hidden ? "Mostra ai giocatori" : "Nascondi ai giocatori"}
                 </DropdownMenuItem>
               )}
-              {item.kind === "page" && !tome.busy && (
-                <DropdownMenuItem onSelect={() => tome.move(item.page)}>
+              {!tome.busy && (
+                <DropdownMenuItem onSelect={() => tome.move(item)}>
                   <ArrowUpDown className="size-4" />
                   Sposta in un altro punto
+                </DropdownMenuItem>
+              )}
+              {item.kind !== "page" && item.placed && !tome.busy && (
+                <DropdownMenuItem onSelect={() => tome.putBack(item)}>
+                  <Undo2 className="size-4" />
+                  Rimetti nel suo posto originale
                 </DropdownMenuItem>
               )}
               {chapterOptions.length > 0 && (

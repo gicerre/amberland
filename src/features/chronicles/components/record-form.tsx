@@ -431,8 +431,7 @@ function NoteForm({ record, onClose }: { record: NoteRecord; onClose: () => void
   return (
     <div>
       <SyncedWith>
-        Stai modificando la nota di {base.authorName} nel Diario di Campagna: cambierà
-        anche lì.
+        Stai modificando una nota del Diario di Campagna: cambierà anche lì.
       </SyncedWith>
       <div className="mb-5">
         <TitleField
