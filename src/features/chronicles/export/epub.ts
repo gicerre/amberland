@@ -1,9 +1,11 @@
-import { CATEGORY_LABELS, CATEGORY_ORDER } from "../categories";
-import type { Block } from "../text";
+import type { Block, Run } from "../text";
 import { loadFonts, type Picture } from "./images";
 import {
   BOOK_TITLE,
   inContents,
+  NAMES_TITLE,
+  namesOf,
+  targetsOf,
   type Article,
   type Opening,
   type Part,
@@ -43,6 +45,7 @@ dt, dd { display: inline; margin: 0; }
 dt { font-style: italic; }
 .signature { font-style: italic; text-align: right; }
 .links { font-size: 0.9em; }
+a { color: #7b2318; text-decoration: none; }
 .opening { margin-top: 30%; }
 .opening h1 { font-size: 2.2em; }
 ol.contents, .contents ol { list-style: none; padding-left: 1em; }
@@ -71,14 +74,31 @@ export async function makeEpub(
     const name = imageNames.get(url);
     return name ? `<figure><img src="${name}" alt=""/></figure>` : "";
   };
-  const inline = (block: Block) =>
-    block.runs
+
+  // Un file per foglio: le registrazioni brevi stanno insieme, come nel libro.
+  const files: { id: string; title: string; body: string }[] = [];
+  const places = new Map<Part, string>();
+  parts.forEach((part, index) => {
+    const id = `p${index + 1}`;
+    if (part.kind === "opening" || part.newPage || files.length === 0) {
+      files.push({ id, title: part.title, body: "" });
+    }
+    places.set(part, `${files[files.length - 1].id}.xhtml#${id}`);
+  });
+  const fileById = new Map(files.map((file) => [file.id, file]));
+  const targets = targetsOf(parts);
+
+  const inlineRuns = (runs: Run[]) =>
+    runs
       .map((run) => {
         let text = escape(run.text).replace(/\n/g, "<br/>");
         if (run.italic) text = `<em>${text}</em>`;
-        return run.bold ? `<strong>${text}</strong>` : text;
+        if (run.bold) text = `<strong>${text}</strong>`;
+        const target = run.entity && targets.get(run.entity);
+        return target ? `<a href="${places.get(target)}">${text}</a>` : text;
       })
       .join("");
+  const inline = (block: Block) => inlineRuns(block.runs);
   const blocksOf = (blocks: Block[]) => {
     let html = "";
     let list: "ul" | "ol" | null = null;
@@ -125,8 +145,8 @@ export async function makeEpub(
       ),
       part.signature && `<p class="signature">${escape(part.signature)}</p>`,
       ...part.gallery.map(image),
-      part.links &&
-        `<p class="links"><strong>Legami</strong> ${escape(part.links)}</p>`,
+      part.links.length > 0 &&
+        `<p class="links"><strong>Legami</strong> ${inlineRuns(part.links)}</p>`,
       part.tags && `<p class="links"><strong>Segni</strong> ${escape(part.tags)}</p>`,
       `</section>`,
     ]
@@ -139,18 +159,11 @@ export async function makeEpub(
 ${part.subtitle ? `<p class="subtitle">${escape(part.subtitle)}</p>` : ""}
 </section>`;
 
-  // Un file per foglio: le registrazioni brevi stanno insieme, come nel libro.
-  const files: { id: string; title: string; body: string }[] = [];
-  const places = new Map<Part, string>();
-  parts.forEach((part, index) => {
-    const id = `p${index + 1}`;
-    if (part.kind === "opening" || part.newPage || files.length === 0) {
-      files.push({ id, title: part.title, body: "" });
-    }
-    const file = files[files.length - 1];
-    places.set(part, `${file.id}.xhtml#${id}`);
-    file.body += part.kind === "opening" ? opening(part, id) : article(part, id);
-  });
+  for (const [part, place] of places) {
+    const [fileId, id] = place.split(".xhtml#");
+    fileById.get(fileId)!.body +=
+      part.kind === "opening" ? opening(part, id) : article(part, id);
+  }
 
   const entry = (part: Part, children = "") =>
     `<li><a href="${places.get(part)}">${escape(part.title || "Senza titolo")}</a>${
@@ -176,19 +189,9 @@ ${part.subtitle ? `<p class="subtitle">${escape(part.subtitle)}</p>` : ""}
     return [html, at];
   };
 
-  const names = CATEGORY_ORDER.flatMap((category) => {
-    const found = parts
-      .filter(
-        (part) =>
-          part.kind === "article" &&
-          !part.manual &&
-          part.standalone &&
-          part.category === category
-      )
-      .sort((a, b) => a.title.localeCompare(b.title, "it"));
-    if (found.length === 0) return [];
-    const list = found.map((part) => entry(part)).join("");
-    return [`<h2>${CATEGORY_LABELS[category]}</h2><ol class="contents">${list}</ol>`];
+  const names = namesOf(parts).map(({ label, entries }) => {
+    const list = entries.map((part) => entry(part)).join("");
+    return `<h2>${label}</h2><ol class="contents">${list}</ol>`;
   });
 
   const pages = new Map<string, string>([
@@ -203,7 +206,9 @@ ${part.subtitle ? `<p class="subtitle">${escape(part.subtitle)}</p>` : ""}
       "nav",
       page(
         "Indice",
-        `<nav epub:type="toc" class="contents"><h1>Indice</h1><ol>${contentsFrom(0, 0)[0]}</ol></nav>`
+        `<nav epub:type="toc" class="contents"><h1>Indice</h1><ol>${contentsFrom(0, 0)[0]}${
+          names.length > 0 ? `<li><a href="nomi.xhtml">${NAMES_TITLE}</a></li>` : ""
+        }</ol></nav>`
       ),
     ],
     ...files.map(
@@ -213,7 +218,7 @@ ${part.subtitle ? `<p class="subtitle">${escape(part.subtitle)}</p>` : ""}
   if (names.length > 0) {
     pages.set(
       "nomi",
-      page("Indice dei nomi", `<h1>Indice dei nomi</h1>${names.join("\n")}`)
+      page(NAMES_TITLE, `<h1>${NAMES_TITLE}</h1>${names.join("\n")}`)
     );
   }
 

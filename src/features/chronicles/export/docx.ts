@@ -1,9 +1,16 @@
 import type { IRunOptions, ParagraphChild } from "docx";
 
-import { CATEGORY_LABELS, CATEGORY_ORDER } from "../categories";
-import type { Block } from "../text";
+import type { Block, Run } from "../text";
 import { fitInto, loadFonts, type Picture } from "./images";
-import { BOOK_TITLE, inContents, type Article, type Part } from "./model";
+import {
+  BOOK_TITLE,
+  inContents,
+  NAMES_TITLE,
+  namesOf,
+  targetsOf,
+  type Article,
+  type Part,
+} from "./model";
 
 const INK = "2B2013";
 const SOFT = "5D4727";
@@ -14,6 +21,7 @@ const COLUMN_PIXELS = 600;
 
 /** Il segnalibro di ogni parte: l'indice vi rimanda. */
 const bookmarkOf = (index: number) => `parte_${index}`;
+const NAMES_BOOKMARK = "nomi";
 
 export async function makeDocx(
   parts: Part[],
@@ -38,19 +46,27 @@ export async function makeDocx(
   } = docx;
 
   // Gli a capo dentro un paragrafo sono interruzioni di riga, non caratteri.
-  const runsOf = (block: Block, extra: IRunOptions = {}) =>
-    block.runs.flatMap((run) =>
-      run.text.split("\n").map(
+  const positions = new Map(parts.map((part, index) => [part, index]));
+  const targets = targetsOf(parts);
+  const inline = (runs: Run[], extra: IRunOptions = {}) =>
+    runs.flatMap((run): ParagraphChild[] => {
+      const target = run.entity ? targets.get(run.entity) : undefined;
+      const children = run.text.split("\n").map(
         (text, line) =>
           new TextRun({
             ...extra,
             text,
             bold: run.bold,
             italics: run.italic || extra.italics,
+            ...(target ? { color: RUBRIC } : {}),
             ...(line > 0 ? { break: 1 } : {}),
           })
-      )
-    );
+      );
+      if (!target) return children;
+      const anchor = bookmarkOf(positions.get(target)!);
+      return [new InternalHyperlink({ anchor, children })];
+    });
+  const runsOf = (block: Block, extra?: IRunOptions) => inline(block.runs, extra);
 
   const image = (url: string, width: number, height: number) => {
     const picture = pictures.get(url);
@@ -184,16 +200,16 @@ export async function makeDocx(
     ...part.gallery.flatMap((url) => image(url, COLUMN_PIXELS * 0.7, 320)),
     ...[
       { label: "Legami", value: part.links },
-      { label: "Segni", value: part.tags },
+      { label: "Segni", value: [{ text: part.tags }] },
     ]
-      .filter(({ value }) => value)
+      .filter(({ value }) => value.some(({ text }) => text))
       .map(
         ({ label, value }) =>
           new Paragraph({
             spacing: { before: 120 },
             children: [
               new TextRun({ text: `${label}  `, font: "Cinzel", size: 17, color: SOFT }),
-              new TextRun({ text: value, size: 20, color: SOFT }),
+              ...inline(value, { size: 20, color: SOFT }),
             ],
           })
       ),
@@ -217,19 +233,19 @@ export async function makeDocx(
         ]
   );
 
-  const line = (part: Part, index: number, indent: number, chapter = false) => {
+  const line = (title: string, anchor: string, indent: number, chapter = false) => {
     const children: ParagraphChild[] = [
       new InternalHyperlink({
-        anchor: bookmarkOf(index),
+        anchor,
         children: [
           new TextRun({
-            text: part.title || "Senza titolo",
+            text: title || "Senza titolo",
             ...(chapter ? { font: "Cinzel", color: RUBRIC } : {}),
           }),
         ],
       }),
       new TextRun("\t"),
-      new PageReference(bookmarkOf(index), { hyperlink: true }),
+      new PageReference(anchor, { hyperlink: true }),
     ];
     return new Paragraph({
       indent: { left: indent * 280 },
@@ -238,33 +254,15 @@ export async function makeDocx(
       children,
     });
   };
-  const head = (text: string) =>
-    new Paragraph({
-      style: "Indice",
-      pageBreakBefore: true,
-      children: [new TextRun(text)],
-    });
+  const head = (...children: ParagraphChild[]) =>
+    new Paragraph({ style: "Indice", pageBreakBefore: true, children });
 
-  const names = CATEGORY_ORDER.flatMap((category) => {
-    const found = parts
-      .map((part, index) => ({ part, index }))
-      .filter(
-        ({ part }) =>
-          part.kind === "article" &&
-          !part.manual &&
-          part.standalone &&
-          part.category === category
-      )
-      .sort((a, b) => a.part.title.localeCompare(b.part.title, "it"));
-    if (found.length === 0) return [];
-    return [
-      new Paragraph({
-        style: "Passaggio",
-        children: [new TextRun(CATEGORY_LABELS[category])],
-      }),
-      ...found.map(({ part, index }) => line(part, index, 0)),
-    ];
-  });
+  const names = namesOf(parts).flatMap(({ label, entries }) => [
+    new Paragraph({ style: "Passaggio", children: [new TextRun(label)] }),
+    ...entries.map((part) =>
+      line(part.title, bookmarkOf(positions.get(part)!), 0)
+    ),
+  ]);
 
   // La libreria dichiara `Buffer` ma le bastano i byte.
   const bytes = (data: Uint8Array) => data as unknown as Buffer;
@@ -412,15 +410,24 @@ export async function makeDocx(
               }),
             ],
           }),
-          head("Indice"),
+          head(new TextRun("Indice")),
           ...parts.flatMap((part, index) => {
             if (!inContents(part)) return [];
             return part.kind === "opening"
-              ? line(part, index, part.level - 1, true)
-              : line(part, index, part.depth);
+              ? line(part.title, bookmarkOf(index), part.level - 1, true)
+              : line(part.title, bookmarkOf(index), part.depth);
           }),
+          ...(names.length > 0 ? [line(NAMES_TITLE, NAMES_BOOKMARK, 0, true)] : []),
           ...body,
-          ...(names.length > 0 ? [head("Indice dei nomi"), ...names] : []),
+          ...(names.length > 0 ? [
+                head(
+                  new Bookmark({
+                    id: NAMES_BOOKMARK,
+                    children: [new TextRun(NAMES_TITLE)],
+                  })
+                ),
+                ...names,
+              ] : []),
         ],
       },
     ],

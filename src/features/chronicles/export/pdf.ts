@@ -4,11 +4,19 @@ import type {
   TDocumentDefinitions,
 } from "pdfmake/interfaces";
 
-import { CATEGORY_LABELS, CATEGORY_ORDER } from "../categories";
-import type { Block } from "../text";
+import type { Block, Run } from "../text";
 import { makeReadable } from "./glyphs";
 import { fitInto, loadFonts, type BookFonts, type Picture } from "./images";
-import { BOOK_TITLE, inContents, mapText, type Article, type Part } from "./model";
+import {
+  BOOK_TITLE,
+  inContents,
+  mapText,
+  NAMES_TITLE,
+  namesOf,
+  targetsOf,
+  type Article,
+  type Part,
+} from "./model";
 
 /* A4, in punti. */
 const PAGE = { width: 595.28, height: 841.89 };
@@ -20,6 +28,8 @@ export interface PdfStyle {
   ink: string;
   soft: string;
   rubric: string;
+  /** I nomi da cui si può saltare alla loro pagina. */
+  link: string;
 }
 /** Come il tomo a schermo: carta e inchiostro. */
 export const TOME_STYLE: PdfStyle = {
@@ -27,6 +37,7 @@ export const TOME_STYLE: PdfStyle = {
   ink: "#2b2013",
   soft: "#5d4727",
   rubric: "#7b2318",
+  link: "#7b2318",
 };
 /** Da stampare: foglio bianco, il colore solo nei titoli. */
 export const PRINT_STYLE: PdfStyle = {
@@ -34,6 +45,8 @@ export const PRINT_STYLE: PdfStyle = {
   ink: "#1a1510",
   soft: "#4d4339",
   rubric: "#7b2318",
+  // Sulla carta non si salta da nessuna parte: i nomi restano testo.
+  link: "",
 };
 
 const base64 = (data: Uint8Array) => {
@@ -63,6 +76,11 @@ export async function makePdf(
     loadFonts(),
   ]);
   const parts = mapText(book, makeReadable(Object.values(fonts)));
+  const targets = targetsOf(parts);
+  const names = namesOf(parts);
+  const groupOf = new Map(
+    names.flatMap(({ label, entries }) => entries.map((part) => [part, label]))
+  );
   const files: Record<keyof BookFonts, string> = {
     title: "title.ttf",
     regular: "regular.ttf",
@@ -106,12 +124,21 @@ export async function makePdf(
     ];
   };
 
+  const inline = (runs: Run[]) =>
+    runs.map((run) => {
+      const target = run.entity && targets.get(run.entity);
+      return {
+        text: run.text,
+        bold: run.bold,
+        italics: run.italic,
+        ...(target && style.link
+          ? { linkToDestination: target.key, color: style.link }
+          : {}),
+      };
+    });
+
   const block = ({ kind, runs, number, src }: Block): Content[] => {
-    const text = runs.map((run) => ({
-      text: run.text,
-      bold: run.bold,
-      italics: run.italic,
-    }));
+    const text = inline(runs);
     switch (kind) {
       case "heading":
         return [{ text, style: "passage", margin: [0, 10, 0, 4] }];
@@ -145,7 +172,9 @@ export async function makePdf(
 
   const article = (part: Article): Content[] => {
     const tocs = inContents(part) ? ["contents"] : [];
-    if (!part.manual && part.standalone) tocs.push(part.category);
+    const group = groupOf.get(part);
+    if (group) tocs.push(group);
+    const presented = part.entityId ? targets.get(part.entityId) : undefined;
     const head: Content[] = [];
     if (!part.newPage) {
       head.push(rule(110, style.rubric, [0, 22, 0, 26]));
@@ -154,6 +183,11 @@ export async function makePdf(
     head.push({
       text: part.title || "Senza titolo",
       style: "title",
+      id: part.key,
+      // Il seguito di una voce riporta a dove è stata presentata.
+      ...(presented && presented !== part
+        ? { linkToDestination: presented.key }
+        : {}),
       ...(tocs.length > 0 ? { tocItem: tocs } : {}),
       tocMargin: [part.depth * 14, 2, 8, 2],
     } as ContentText);
@@ -212,14 +246,14 @@ export async function makePdf(
       ...part.gallery.flatMap((url) => image(url, COLUMN * 0.7, 240)),
       ...[
         { label: "Legami", value: part.links },
-        { label: "Segni", value: part.tags },
+        { label: "Segni", value: [{ text: part.tags }] },
       ]
-        .filter(({ value }) => value)
+        .filter(({ value }) => value.some(({ text }) => text))
         .map(
           ({ label, value }): Content => ({
             text: [
               { text: `${label}  `, font: "Cinzel", fontSize: 8.5 },
-              value,
+              ...inline(value),
             ],
             color: style.soft,
             fontSize: 10,
@@ -246,12 +280,6 @@ export async function makePdf(
     ...(part.subtitle ? [{ text: part.subtitle, style: "subtitle" } as Content] : []),
     rule(90, style.rubric, [0, 20, 0, 0]),
   ];
-
-  const indexed = new Set(
-    parts.flatMap((part) =>
-      part.kind === "article" && !part.manual && part.standalone ? [part.category] : []
-    )
-  );
 
   const definition: TDocumentDefinitions = {
     pageSize: "A4",
@@ -340,21 +368,28 @@ export async function makePdf(
       ...parts.flatMap((part) =>
         part.kind === "opening" ? opening(part) : article(part)
       ),
-      ...(indexed.size > 0
+      ...(names.length > 0
         ? [
             {
-              text: "Indice dei nomi",
+              text: NAMES_TITLE,
               style: "tocHead",
               pageBreak: "before",
               margin: [0, 0, 0, 4],
-            } as Content,
-            ...CATEGORY_ORDER.filter((category) => indexed.has(category)).map(
-              (category) =>
+              // Anche nell'indice iniziale, altrimenti nessuno sa che c'è.
+              tocItem: ["contents"],
+              tocStyle: "tocChapter",
+              tocMargin: [0, 8, 8, 2],
+            } as ContentText,
+            ...names.map(
+              ({ label }) =>
                 ({
                   toc: {
-                    id: category,
-                    title: { text: CATEGORY_LABELS[category], style: "indexHead" },
-                    textMargin: [0, 1, 8, 1],
+                    id: label,
+                    title: {
+                      text: label,
+                      style: "indexHead",
+                      outline: true,
+                    },
                     sortBy: "title",
                     sortLocale: "it",
                   },
