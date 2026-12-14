@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   collection,
+  deleteField,
   doc,
+  getDoc,
   getDocs,
   query,
   serverTimestamp,
@@ -38,11 +40,17 @@ import { useAllNoteLinks, useNotes } from "@/features/party/diary/data";
 import { saveAskingOnConflict } from "@/features/versions/conflict";
 import { COLLECTIONS } from "@/lib/constants";
 import { db } from "@/lib/firebase/client";
+import type { TomePlaces } from "@/types/chronicles";
 import type { Entity, RichText } from "@/types/entities";
 
-import { buildBook, type Acquisition } from "./book";
+import {
+  buildBook,
+  type Acquisition,
+  type BookRecord,
+  type PageItem,
+} from "./book";
 import type { PageLink } from "./components/page-links";
-import { hasOrder, pagePositions, positionIn } from "./order";
+import { hasOrder, pagePositions, positionIn, positionsIn } from "./order";
 import { CHAPTERS_KEY, placeInChapter } from "./chapters-data";
 import type { BookSlot } from "./sheets";
 
@@ -100,6 +108,21 @@ function useAcquisitions() {
   });
 }
 
+const PLACES_KEY = "tome-places";
+const placesRef = () => doc(db, COLLECTIONS.settings, "tome");
+
+/** I posti che il Master ha dato alle registrazioni. */
+function usePlaces() {
+  const { role } = useAuth();
+  return useQuery({
+    queryKey: [PLACES_KEY],
+    enabled: role !== null,
+    queryFn: async (): Promise<TomePlaces["positions"]> =>
+      ((await getDoc(placesRef())).data() as TomePlaces | undefined)?.positions ??
+      {},
+  });
+}
+
 /** Il libro intero, dal più antico al più recente. */
 export function useBook() {
   const entities = useAllEntities();
@@ -109,6 +132,7 @@ export function useBook() {
   const partyItems = usePartyItems();
   const notes = useNotes();
   const noteLinks = useAllNoteLinks();
+  const places = usePlaces();
   const queries = [
     entities,
     cards,
@@ -117,6 +141,7 @@ export function useBook() {
     partyItems,
     notes,
     noteLinks,
+    places,
   ];
 
   const data = useMemo(
@@ -127,7 +152,8 @@ export function useBook() {
       acquisitions.data &&
       partyItems.data &&
       notes.data &&
-      noteLinks.data
+      noteLinks.data &&
+      places.data
         ? buildBook({
             entities: entities.data,
             cards: cards.data,
@@ -136,6 +162,7 @@ export function useBook() {
             partyItems: partyItems.data,
             notes: notes.data,
             noteLinks: noteLinks.data,
+            places: places.data,
           })
         : undefined,
     [
@@ -146,6 +173,7 @@ export function useBook() {
       partyItems.data,
       notes.data,
       noteLinks.data,
+      places.data,
     ]
   );
 
@@ -198,6 +226,21 @@ export interface PageDraft {
   authorInWorld: string;
   imageUrl: string;
   description: RichText;
+}
+
+interface Place {
+  item: PageItem | BookRecord;
+  position: number | null;
+  chapterId: string | null;
+}
+
+interface Move {
+  /** Ciò che si sposta, nell'ordine in cui deve restare. */
+  items: (PageItem | BookRecord)[];
+  /** null = dove è accaduto, fuori da ogni capitolo. */
+  slot: BookSlot | null;
+  /** Il capitolo in cui stava ciascuno, per poter annullare. */
+  homeOf: (key: string) => string | null;
 }
 
 const entityRef = (id: string) => doc(db, COLLECTIONS.entities, id);
@@ -256,6 +299,7 @@ export function usePageMutations() {
       queryClient.invalidateQueries({ queryKey: [ENTITIES_KEY] }),
       queryClient.invalidateQueries({ queryKey: [RELATIONS_KEY] }),
       queryClient.invalidateQueries({ queryKey: [CHAPTERS_KEY] }),
+      queryClient.invalidateQueries({ queryKey: [PLACES_KEY] }),
     ]);
 
   /** Aggiunge una pagina nuova, senza toccare il contenuto delle altre. */
@@ -363,21 +407,67 @@ export function usePageMutations() {
       toast.error("Pagina non salvata", { description: error.message }),
   });
 
-  /** Porta la pagina in un altro punto del libro. */
+  const notMoved = (error: Error) =>
+    void toast.error("Non spostata", { description: error.message });
+
+  /**
+   * Scrive il posto di pagine e registrazioni; null riporta una registrazione
+   * dove è accaduta. Le schede da cui nascono non vengono toccate.
+   */
+  const writePlaces = async (places: Place[]) => {
+    const batch = writeBatch(db);
+    for (const { item, position, chapterId } of places) {
+      await placeInChapter(batch, item.key, chapterId);
+      if (item.kind === "page") {
+        batch.update(entityRef(item.key), { pageOrder: position });
+        await settleInherited(batch, item.key);
+      } else {
+        batch.set(
+          placesRef(),
+          { positions: { [item.key]: position ?? deleteField() } },
+          { merge: true }
+        );
+      }
+    }
+    await batch.commit();
+  };
+
+  const putBack = useMutation({
+    mutationFn: writePlaces,
+    onSuccess: refresh,
+    onError: notMoved,
+  });
+
+  /** Porta pagine e registrazioni in un altro punto del libro. */
   const move = useMutation({
-    mutationFn: async ({ page, slot }: { page: Entity; slot: BookSlot }) => {
-      const batch = writeBatch(db);
-      await placeInChapter(batch, page.id, slot.chapterId);
-      batch.update(entityRef(page.id), { pageOrder: positionIn(slot, Date.now()) });
-      await settleInherited(batch, page.id);
-      await batch.commit();
+    mutationFn: async ({ items, slot }: Move) => {
+      const positions = slot && positionsIn(slot, Date.now(), items.length);
+      await writePlaces(
+        items.map((item, index) => ({
+          item,
+          position: positions && positions[index],
+          chapterId: slot && slot.chapterId,
+        }))
+      );
     },
-    onSuccess: async () => {
+    onSuccess: async (_data, { items, slot, homeOf }) => {
       await refresh();
-      toast.success("Pagina spostata");
+      toast.success(slot ? "Spostata" : "Rimessa al suo posto", {
+        duration: 10_000,
+        action: {
+          label: "Annulla",
+          onClick: () =>
+            putBack.mutate(
+              items.map((item) => ({
+                item,
+                position: item.kind === "page" || item.placed ? item.position : null,
+                chapterId: homeOf(item.key),
+              }))
+            ),
+        },
+      });
     },
-    onError: (error: Error) =>
-      toast.error("Pagina non spostata", { description: error.message }),
+    onError: notMoved,
   });
 
   return { write, rewrite, move };

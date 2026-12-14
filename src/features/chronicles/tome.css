@@ -829,6 +829,27 @@ select.tome-field option {
   text-align: left;
 }
 
+.tome-gap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.75rem;
+  color: var(--tome-rubric);
+  border: 1px dashed var(--tome-rule);
+  border-radius: 3px;
+}
+
+.tome-gap:hover:not(:disabled) {
+  color: #f6ecd6;
+  background: var(--tome-rubric);
+}
+
+.tome-gap:disabled {
+  opacity: 0.5;
+}
+
 button.tome-row:hover,
 .tome-row[aria-pressed="true"],
 .tome-row[aria-current="true"] {

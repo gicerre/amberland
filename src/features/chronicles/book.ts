@@ -58,6 +58,8 @@ interface RecordBase {
   /** Stabile: la dichiarazione usa l'id della voce. */
   key: string;
   position: number;
+  /** Il Master l'ha messa qui: non sta più dove è accaduta. */
+  placed: boolean;
   hidden: boolean;
 }
 
@@ -108,6 +110,8 @@ export interface AcquisitionRecord extends RecordBase {
 export interface NoteRecord extends RecordBase {
   kind: "note";
   note: Note;
+  /** Chi la racconta nel mondo; vuota se non è un suo abitante. */
+  signature: string;
   links: RecordLink[];
 }
 
@@ -160,6 +164,8 @@ export interface BookSources {
   /** Le note che il lettore vede nel Diario, con i loro collegamenti. */
   notes: Note[];
   noteLinks: NoteLink[];
+  /** Posti scelti a mano per le registrazioni, per chiave. */
+  places: Record<string, number>;
 }
 
 /** Trovare un oggetto poco dopo averlo dichiarato è lo stesso avvenimento. */
@@ -227,7 +233,6 @@ function fromCard(
       { label: "Sottoclasse", value: card.subclasses },
       { label: "Porta con sé", value: (card.publicEquipment ?? []).join(", ") },
       { label: "Compagno", value: card.companion?.name ?? "" },
-      { label: "Interpretato da", value: card.ownerName },
     ].filter((fact) => fact.value),
     hidden: false,
     createdAt: millis(card.createdAt) || millis(entity?.createdAt),
@@ -235,10 +240,54 @@ function fromCard(
   };
 }
 
+/** «Nota di Symlick: …», «Nota diario Symlick: …», «Lettere di Gaspar: …». */
+const TOLD_BY =
+  /^(?:not[ae]|diario|letter[ae])(?:\s+diario)?(?:\s+(?:di|del|della|dello|da))?\s+([^:]+):/i;
+
+const plainName = (name: string) => name.split(",")[0].trim();
+const sameWords = (text: string) => text.trim().toLocaleLowerCase("it");
+
+/**
+ * Chi firma una nota. Il libro appartiene al mondo: il nome di un account non
+ * vi compare mai, solo quello di un personaggio o di una creatura.
+ */
+function noteSigner({ entities, cards }: BookSources): (note: Note) => string {
+  const speakers = [
+    ...cards.map(({ card }) => card.name),
+    ...entities
+      .filter(
+        ({ type, visibility }) =>
+          (type === "character" || type === "creature") &&
+          ["PUBLIC", "PARTY_ONLY"].includes(visibility)
+      )
+      .map(({ name }) => name),
+  ].map(plainName);
+  const ownerById = new Map(entities.map(({ id, ownerId }) => [id, ownerId]));
+
+  return (note) => {
+    const told = TOLD_BY.exec(note.title)?.[1];
+    if (told) {
+      const name = sameWords(told);
+      const speaker =
+        speakers.find((candidate) => sameWords(candidate) === name) ??
+        speakers.find((candidate) => sameWords(candidate).startsWith(`${name} `));
+      if (speaker) return speaker;
+    }
+    // La scheda di un PG è privata: chi non la legge lo riconosce dalla card.
+    const account = sameWords(note.authorName ?? "");
+    const own =
+      cards.find(({ id }) => note.authorId && ownerById.get(id) === note.authorId) ??
+      cards.find(({ card }) => account && sameWords(card.ownerName ?? "") === account) ??
+      cards.find(({ card }) => account && sameWords(card.name) === account);
+    return own ? plainName(own.card.name) : "";
+  };
+}
+
 /** Tutto ciò che il libro contiene, dal più antico al più recente. */
 export function buildBook(sources: BookSources): BookItem[] {
   const { entities, cards, relations, acquisitions, partyItems, notes, noteLinks } =
     sources;
+  const { places } = sources;
   const items: BookItem[] = [];
   const cardById = new Map(cards.map((entry) => [entry.id, entry.card]));
   const entityById = new Map(entities.map((entity) => [entity.id, entity]));
@@ -261,7 +310,25 @@ export function buildBook(sources: BookSources): BookItem[] {
     addLink(relation.bId, relation.aId, relation.label);
   }
 
+  const place = (key: string, natural: number) => ({
+    key,
+    position: places[key] ?? natural,
+    placed: key in places,
+  });
+
   const declared = new Map<string, DeclarationRecord>();
+  /** Quando ogni voce è entrata nel mondo, ovunque stia nel libro. */
+  const bornAt = new Map<string, number>();
+  // Il seguito di una voce non la precede: se la voce è stata portata più
+  // avanti la segue, nell'ordine, a un millesimo di secondo di distanza.
+  const latest = new Map<string, number>();
+  const following = (sourceId: string, at: number) => {
+    const declaration = declared.get(sourceId);
+    if (!declaration || at > declaration.position) return at;
+    const next = (latest.get(sourceId) ?? declaration.position) + 1;
+    latest.set(sourceId, next);
+    return next;
+  };
 
   const addSource = (
     source: RecordSource,
@@ -271,12 +338,12 @@ export function buildBook(sources: BookSources): BookItem[] {
     const events = listMilestones(milestones);
     // Una voce nata nascosta entra nella storia quando viene scoperta.
     const reveal = events.find((event) => event.kind === "reveal");
-    const position = reveal?.at ?? createdAt;
+    const born = reveal?.at ?? createdAt;
+    bornAt.set(source.id, born);
     const firstStatus = events.find((event) => event.kind === "status");
     const declaration: DeclarationRecord = {
       kind: "declaration",
-      key: source.id,
-      position,
+      ...place(source.id, born),
       hidden: source.hidden,
       source,
       links: linksOf.get(source.id) ?? [],
@@ -291,8 +358,7 @@ export function buildBook(sources: BookSources): BookItem[] {
       if (milestone.kind === "reveal") continue;
       items.push({
         kind: "milestone",
-        key: `${source.id}:${id}`,
-        position: Math.max(milestone.at, position),
+        ...place(`${source.id}:${id}`, following(source.id, milestone.at)),
         hidden: source.hidden,
         source,
         milestoneId: id,
@@ -334,8 +400,7 @@ export function buildBook(sources: BookSources): BookItem[] {
       if (!at || isAutomaticHistory(entry)) continue;
       items.push({
         kind: "history",
-        key: `${entity.id}:${entry.id}`,
-        position: Math.max(at, declared.get(entity.id)?.position ?? 0),
+        ...place(`${entity.id}:${entry.id}`, following(entity.id, at)),
         hidden: source.hidden,
         source,
         entryId: entry.id,
@@ -351,7 +416,7 @@ export function buildBook(sources: BookSources): BookItem[] {
     if (
       chapter &&
       !chapter.found &&
-      Math.abs(entry.at - chapter.position) < SAME_FIND_MS
+      Math.abs(entry.at - bornAt.get(chapter.source.id)!) < SAME_FIND_MS
     ) {
       chapter.found = { place: entry.place, quantity: entry.quantity };
       continue;
@@ -359,8 +424,10 @@ export function buildBook(sources: BookSources): BookItem[] {
     const owned = entry.itemId ? partyItemById.get(entry.itemId) : undefined;
     items.push({
       kind: "acquisition",
-      key: `ritrovamento:${entry.id}`,
-      position: Math.max(entry.at, chapter?.position ?? 0),
+      ...place(
+        `ritrovamento:${entry.id}`,
+        chapter ? following(chapter.source.id, entry.at) : entry.at
+      ),
       hidden: false,
       name: chapter?.source.name ?? owned?.name ?? entry.itemName,
       imageUrl: chapter?.source.imageUrl || owned?.imageUrl || "",
@@ -376,6 +443,7 @@ export function buildBook(sources: BookSources): BookItem[] {
     });
   }
 
+  const signerOf = noteSigner(sources);
   for (const note of notes) {
     // Le note automatiche di una missione ripetono ciò che il libro sa già.
     if (note.questStatus) continue;
@@ -386,10 +454,10 @@ export function buildBook(sources: BookSources): BookItem[] {
     }
     items.push({
       kind: "note",
-      key: `nota:${note.id}`,
-      position: millis(note.createdAt),
+      ...place(`nota:${note.id}`, millis(note.createdAt)),
       hidden: !["PUBLIC", "PARTY_ONLY"].includes(note.visibility),
       note,
+      signature: signerOf(note),
       links,
     });
   }
@@ -547,6 +615,21 @@ export function itemCategory(item: PageItem | BookRecord): BookCategory {
   if (item.kind === "page") return "chronicle";
   if (item.kind === "note") return "note";
   return item.kind === "acquisition" ? "item" : item.source.type;
+}
+
+/** Ciò che il libro racconta di una voce dopo averla presentata. */
+export function followersOf(
+  items: BookItem[],
+  item: PageItem | BookRecord
+): BookRecord[] {
+  if (item.kind !== "declaration") return [];
+  return items.filter(
+    (other): other is BookRecord =>
+      other.kind !== "page" &&
+      other.kind !== "draft" &&
+      other.kind !== "declaration" &&
+      recordSourceId(other) === item.source.id
+  );
 }
 
 export function itemName(item: PageItem | BookRecord): string {

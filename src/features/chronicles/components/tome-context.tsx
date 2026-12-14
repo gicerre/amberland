@@ -1,10 +1,9 @@
 "use client";
 
-import { createContext, useContext } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 
 import type { VersionedType } from "@/features/versions/content";
 import type { TomeChapter } from "@/types/chronicles";
-import type { Entity } from "@/types/entities";
 
 import type { BookRecord, PageItem } from "../book";
 import type { useReader } from "../reader";
@@ -21,7 +20,12 @@ export interface TomeTools {
   canEdit: (item: PageItem | BookRecord) => boolean;
   edit: (item: PageItem | BookRecord) => void;
   stopEditing: () => void;
-  move: (page: Entity) => void;
+  /** Comincia a spostare: il nuovo posto si sceglie dall'elenco o sul libro. */
+  move: (item: PageItem | BookRecord) => void;
+  /** Riporta una registrazione nel punto in cui è accaduta. */
+  putBack: (item: BookRecord) => void;
+  /** Mentre si sposta qualcosa: il posto fra due voci dello stesso foglio. */
+  dropBetween: (olderKey: string, newerKey: string) => ReactNode;
   openHistory: (target: { id: string; type: VersionedType; name: string }) => void;
   /** Indirizzo di una pagina, restando nella modalità in cui si è. */
   hrefOf: (key: string) => string;

@@ -20,6 +20,15 @@ export interface ChronicleData {
 }
 
 /**
+ * Documento `settings/tome` — il posto che il Master ha dato alle
+ * registrazioni, per chiave. Chi non c'è sta dove è accaduto. Le pagine
+ * scritte a mano hanno invece la loro `pageOrder`.
+ */
+export interface TomePlaces {
+  positions: Record<string, number>;
+}
+
+/**
  * Documento `tome_chapters/{id}` — un capitolo del libro, o una sua sezione
  * (`parentId`). Non contiene testi: elenca ciò che raccoglie, per chiave.
  * Vedi docs/CRONACHE.md.

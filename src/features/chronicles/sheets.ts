@@ -210,43 +210,47 @@ export function sheetKeys(sheet: Sheet): string[] {
 export const sheetHas = (sheet: Sheet, key: string) =>
   sheetKeys(sheet).includes(key);
 
-/* --------------------- Spazi fra due fogli ------------------------ */
+/* ------------------- Spazi fra due elementi ----------------------- */
 
 /** Un punto in cui mettere qualcosa, e il capitolo a cui appartiene. */
 export interface BookSlot extends Slot {
   chapterId: string | null;
 }
 
-function firstPosition(sheet: Sheet): number | null {
-  if (sheet.kind === "opening") return null;
-  return sheet.kind === "register" ? sheet.records[0].position : sheet.item.position;
+/** Una pagina, una registrazione o il titolo di un capitolo, in sequenza. */
+export interface Point extends InChapter {
+  key: string;
+  /** null = titolo di un capitolo: sta prima di ciò che contiene. */
+  position: number | null;
 }
 
-function lastPosition(sheet: Sheet): number | null {
-  if (sheet.kind === "opening") return null;
-  return sheet.kind === "register"
-    ? sheet.records.at(-1)!.position
-    : sheet.item.position;
+/** Ciò che sta su un foglio, dal più antico al più recente. */
+export function pointsOf(sheet: Sheet): Point[] {
+  const { chapterId, blockPosition, rootId } = sheet;
+  const place: InChapter = { chapterId, blockPosition, rootId };
+  if (sheet.kind === "opening") return [{ key: sheet.key, position: null, ...place }];
+  const items = sheet.kind === "register" ? sheet.records : [sheet.item];
+  return items.map(({ key, position }) => ({ key, position, ...place }));
 }
 
 /**
- * Lo spazio fra due fogli vicini. Dentro un capitolo si resta nel capitolo;
- * fra un capitolo e ciò che lo circonda si sta fuori.
+ * Lo spazio fra due elementi vicini. Dentro un capitolo si resta nel
+ * capitolo; fra un capitolo e ciò che lo circonda si sta fuori.
  */
 export function slotBetween(
-  older: Sheet | undefined,
-  newer: Sheet | undefined
+  older: Point | undefined,
+  newer: Point | undefined
 ): BookSlot {
   if (older?.rootId && older.rootId === newer?.rootId) {
     return {
       chapterId: older.chapterId,
-      older: lastPosition(older),
-      newer: older.chapterId === newer.chapterId ? firstPosition(newer) : null,
+      older: older.position,
+      newer: older.chapterId === newer.chapterId ? newer.position : null,
     };
   }
   return {
     chapterId: null,
-    older: older ? (older.blockPosition ?? lastPosition(older)) : null,
-    newer: newer ? (newer.blockPosition ?? firstPosition(newer)) : null,
+    older: older ? (older.blockPosition ?? older.position) : null,
+    newer: newer ? (newer.blockPosition ?? newer.position) : null,
   };
 }

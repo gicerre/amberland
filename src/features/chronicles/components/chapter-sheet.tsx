@@ -308,18 +308,13 @@ function Acquisition({ record }: { record: AcquisitionRecord }) {
 }
 
 function NoteChapter({ record }: { record: NoteRecord }) {
-  const { note, links } = record;
+  const { note, signature, links } = record;
   return (
     <>
       <Heading record={record} name={note.title || "Senza titolo"} href={null} />
       <div className="tome-letter">
         <PageText content={note.content as RichTextValue} />
-        <p className="tome-signature">
-          {note.authorName}
-          {note.lastEditedByName &&
-            note.lastEditedByName !== note.authorName &&
-            `, con aggiunte di ${note.lastEditedByName}`}
-        </p>
+        {signature && <p className="tome-signature">{signature}</p>}
       </div>
       <Links links={links} />
     </>
@@ -397,10 +392,14 @@ export function ChapterSheet({
   number: number;
   total: number;
 }) {
+  const tome = useTome();
   return (
     <article className="tome-sheet" aria-label={registerName(sheet)}>
-      {sheet.records.map((record) => (
-        <RecordSection key={record.key} record={record} />
+      {sheet.records.map((record, index) => (
+        <Fragment key={record.key}>
+          {index > 0 && tome.dropBetween(sheet.records[index - 1].key, record.key)}
+          <RecordSection record={record} />
+        </Fragment>
       ))}
       <Folio number={number} total={total} />
     </article>

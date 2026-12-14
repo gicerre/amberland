@@ -60,3 +60,21 @@ export function positionIn({ older, newer }: Slot, now: number): number {
   }
   return middle;
 }
+
+/** Le posizioni di più elementi messi insieme in quello spazio, in ordine. */
+export function positionsIn(slot: Slot, now: number, count: number): number[] {
+  const first = positionIn(slot, now);
+  const { older, newer } = slot;
+  // Dopo l'ultima pagina c'è tutto lo spazio che serve; altrove si divide.
+  if (newer === null) return Array.from({ length: count }, (_, index) => first + index);
+  const from = older ?? first - HOUR;
+  const step = (newer - from) / (count + 1);
+  const positions = Array.from(
+    { length: count },
+    (_, index) => from + step * (index + 1)
+  );
+  if (new Set([from, ...positions, newer]).size < count + 2 && from !== newer) {
+    throw new Error("Fra queste due pagine non c'è più spazio: scegli un punto vicino.");
+  }
+  return positions;
+}
