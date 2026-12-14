@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   collectionGroup,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -309,7 +310,12 @@ export async function writePublicCard(
   source: Pick<Entity, "name" | "imageUrl" | "fields" | "sheet">,
   equippedNames?: string[]
 ) {
-  await setDoc(publicCardRef(entityId), buildPublicCard(source, equippedNames));
+  // In unione: data di nascita e avvenimenti li scrive `entityService`.
+  await setDoc(
+    publicCardRef(entityId),
+    { companion: deleteField(), ...buildPublicCard(source, equippedNames) },
+    { merge: true }
+  );
 }
 
 /* ----------------- Dati riservati (private/master) ----------------- */
@@ -347,10 +353,22 @@ export interface PartyCardEntry {
 
 /** Tutte le card pubbliche dei PC del party (collectionGroup). */
 export function usePartyPublicCards(enabled = true) {
+  return usePublicCards(enabled, onlyPartyMembers);
+}
+
+const onlyPartyMembers = (cards: PartyCardEntry[]) =>
+  cards.filter((entry) => entry.card.partyMember);
+
+/** Le card pubbliche di tutti i PC, anche fuori dal party. */
+export function usePublicCards(
+  enabled = true,
+  select?: (cards: PartyCardEntry[]) => PartyCardEntry[]
+) {
   const { role } = useAuth();
   return useQuery({
     queryKey: [ENTITIES_KEY, "partyCards"],
     enabled: enabled && role !== null,
+    select,
     queryFn: async (): Promise<PartyCardEntry[]> => {
       const snapshot = await getDocs(collectionGroup(db, "public"));
       return snapshot.docs
@@ -358,7 +376,7 @@ export function usePartyPublicCards(enabled = true) {
           id: document.ref.parent.parent!.id,
           card: document.data() as EntityPublicCard,
         }))
-        .filter((entry) => entry.card.kind === "PC" && entry.card.partyMember);
+        .filter((entry) => entry.card.kind === "PC");
     },
   });
 }

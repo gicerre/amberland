@@ -22,11 +22,6 @@ import {
   CHARACTER_STATUS_LABELS,
   CHARACTER_STATUS_OPTIONS,
 } from "@/features/characters/constants";
-import {
-  CANON_BADGES,
-  CHRONICLE_CATEGORY_META,
-  DRAFT_BADGE,
-} from "@/features/chronicles/constants";
 import { imageIcon } from "@/components/shared/image-icon";
 
 /* ============================================================
@@ -71,7 +66,7 @@ export interface EntityTypeConfig {
   flavor: string;
   /**
    * Escluso dalla creazione generica (QuickCreateDialog & co.):
-   * tipi ritirati (event) o con un flusso dedicato (chronicle).
+   * tipi con un flusso dedicato (chronicle).
    */
   hiddenInCreate?: boolean;
 }
@@ -158,6 +153,13 @@ export const CREATURE_STATUS_OPTIONS = [
   { value: "SIGHTED", label: "Avvistata" },
   { value: "ALIVE", label: "Viva" },
   { value: "DEAD", label: "Sconfitta" },
+];
+
+/** Stato di un evento del mondo. */
+export const EVENT_STATUS_OPTIONS = [
+  { value: "ANNOUNCED", label: "Annunciato" },
+  { value: "ONGOING", label: "In corso" },
+  { value: "CONCLUDED", label: "Concluso" },
 ];
 
 export const CREATURE_STATUS_BADGES: Record<string, string> = {
@@ -511,11 +513,9 @@ export const ENTITY_REGISTRY: Record<EntityType, EntityTypeConfig> = {
     parentType: null,
     childType: null,
     defaultVisibility: "MASTER_ONLY",
-    // Tipo RITIRATO: assorbito dal Libro delle Cronache. Le voci residue
-    // restano leggibili finché il Master non le migra da /cronache.
-    hiddenInCreate: true,
     flavor: "La storia del mondo: guerre, incoronazioni, cataclismi.",
     fields: [
+      { key: "status", label: "Stato", kind: "select", options: EVENT_STATUS_OPTIONS },
       { key: "eventDate", label: "Data (calendario di gioco)", kind: "text", placeholder: "12° giorno della Luna Rossa, 1247" },
       { key: "eventOrder", label: "Ordine cronologico", kind: "number", placeholder: "1247" },
     ],
@@ -533,31 +533,13 @@ export const ENTITY_REGISTRY: Record<EntityType, EntityTypeConfig> = {
     parentType: null,
     childType: null,
     defaultVisibility: "MASTER_ONLY",
-    // Flusso di creazione dedicato (ChronicleEditor su /cronache).
+    // Si scrivono direttamente nel libro, su /cronache.
     hiddenInCreate: true,
-    flavor: "Il codex ufficiale del mondo: capitoli, diari, lettere e leggende.",
+    flavor: "Il libro del mondo, scritto pagina dopo pagina.",
     fields: [],
-    cardMeta: (entity) => {
-      const data = entity.chronicle;
-      const subtitle =
-        [
-          data?.dateLabel || data?.legacyDateLabel || null,
-          data?.subtitle || null,
-        ]
-          .filter(Boolean)
-          .join(" • ") || undefined;
-      if (data?.draft) return { subtitle, badge: DRAFT_BADGE };
-      if (data?.canonStatus === "PROPOSED") {
-        return { subtitle, badge: CANON_BADGES.PROPOSED };
-      }
-      const category = data ? CHRONICLE_CATEGORY_META[data.category] : undefined;
-      return {
-        subtitle,
-        badge: category
-          ? { label: category.label, className: category.badgeClass }
-          : undefined,
-      };
-    },
+    cardMeta: (entity) => ({
+      subtitle: entity.chronicle?.subtitle || undefined,
+    }),
   },
   session: {
     type: "session",

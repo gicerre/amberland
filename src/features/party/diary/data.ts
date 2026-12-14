@@ -104,6 +104,16 @@ export function useNoteLinks(noteId: string | undefined) {
   });
 }
 
+/** Tutti i collegamenti fra note e voci del mondo. */
+export function useAllNoteLinks() {
+  const { role } = useAuth();
+  return useQuery({
+    queryKey: [NOTE_LINKS_KEY, "all"],
+    enabled: role !== null,
+    queryFn: () => noteLinkService.list(),
+  });
+}
+
 /** Cronologia di una nota. */
 export function useNoteLog(noteId: string | undefined) {
   return useQuery({

@@ -95,6 +95,9 @@ export interface ItemLogEntry {
   action: ItemLogAction;
   /** Oggetto coinvolto (vuoto per i movimenti di denaro). */
   itemName: string;
+  /** Solo ACQUIRE: l'oggetto creato e il suo modello nel catalogo. */
+  itemId?: string;
+  catalogId?: string | null;
   quantity: number;
   /** Denaro coinvolto (solo movimenti di denaro). */
   coins: Money | null;

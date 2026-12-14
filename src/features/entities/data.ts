@@ -13,6 +13,8 @@ import {
   getDocs,
   limit,
   query,
+  runTransaction,
+  serverTimestamp,
   setDoc,
   where,
   writeBatch,
@@ -31,14 +33,70 @@ import {
   type Relation,
 } from "@/types/entities";
 
+import { nextMilestones, readMilestones } from "./milestones";
 import { ENTITY_REGISTRY } from "./registry";
 
 export type EntityInput = Omit<Entity, "id" | "createdAt" | "updatedAt">;
 export type RelationInput = Omit<Relation, "id" | "createdAt" | "updatedAt">;
 
-export const entityService = createCrudService<Entity, EntityInput>(
-  COLLECTIONS.entities
-);
+const entityCrud = createCrudService<Entity, EntityInput>(COLLECTIONS.entities);
+
+/** Proiezione pubblica di un PC, scritta dal suo stesso salvataggio. */
+const publicCardOf = (entityId: string) =>
+  doc(db, COLLECTIONS.entities, entityId, "public", "card");
+
+/**
+ * Accesso alle voci del mondo. È il punto unico da cui passa ogni modifica:
+ * qui gli avvenimenti (stato, rivelazione, party, livello) vengono registrati
+ * per le Cronache nella stessa scrittura che li produce.
+ */
+export const entityService = {
+  ...entityCrud,
+
+  async create(data: EntityInput): Promise<string> {
+    const id = await entityCrud.create(data);
+    if (data.fields.kind === "PC") {
+      // La scheda è privata: gli altri datano il PG dalla card pubblica.
+      await setDoc(
+        publicCardOf(id),
+        { createdAt: serverTimestamp() },
+        { merge: true }
+      );
+    }
+    return id;
+  },
+
+  async update(id: string, data: Partial<EntityInput>): Promise<void> {
+    if (!data.fields && !data.visibility) return entityCrud.update(id, data);
+    const reference = doc(db, COLLECTIONS.entities, id);
+    await runTransaction(db, async (tx) => {
+      const snapshot = await tx.get(reference);
+      if (!snapshot.exists()) throw new Error("Questa voce non esiste più.");
+      const current = snapshot.data() as Entity;
+      // Si confronta con il documento vero, non con la copia a schermo.
+      const changed = nextMilestones(current, data, Date.now());
+      const milestones =
+        changed ??
+        (current.fields.milestones ? readMilestones(current) : undefined);
+      tx.update(reference, {
+        ...data,
+        ...(data.fields
+          ? { fields: { ...data.fields, ...(milestones ? { milestones } : {}) } }
+          : milestones
+            ? { "fields.milestones": milestones }
+            : {}),
+        updatedAt: serverTimestamp(),
+      });
+      if (changed && current.fields.kind === "PC") {
+        tx.set(
+          publicCardOf(id),
+          { createdAt: current.createdAt, milestones: changed },
+          { merge: true }
+        );
+      }
+    });
+  },
+};
 const relationService = createCrudService<Relation, RelationInput>(
   COLLECTIONS.relations
 );
@@ -256,7 +314,7 @@ async function deleteEntityCascade(entity: Entity) {
   const batch = writeBatch(db);
   [...asA.docs, ...asB.docs].forEach((document) => batch.delete(document.ref));
   batch.delete(privateDocRef(entity.id));
-  batch.delete(doc(db, COLLECTIONS.entities, entity.id, "public", "card"));
+  batch.delete(publicCardOf(entity.id));
   batch.delete(doc(db, COLLECTIONS.entities, entity.id));
   await batch.commit();
 }

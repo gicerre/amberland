@@ -171,7 +171,7 @@ export default function MasterPage() {
           meta={`${hiddenCount} nascoste`}
         />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {ENTITY_TYPES.filter((type) => type !== "event").map((type) => {
+          {ENTITY_TYPES.map((type) => {
             const config = ENTITY_REGISTRY[type];
             const Icon = config.icon;
             return (

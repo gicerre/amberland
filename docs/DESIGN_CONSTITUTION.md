@@ -63,6 +63,13 @@ Ogni elemento deve comunicare qualità. Ogni pixel ha uno scopo.
 
 ---
 
+### Eccezione: i fogli delle Cronache
+Dal 14 dic 2026, su richiesta dell'utente, le pagine del Libro delle Cronache
+(`/cronache`) hanno carta antica con texture discreta, capolettera e rubrica.
+L'eccezione vale **solo** per quei fogli: dettagli in `CRONACHE.md`.
+
+---
+
 ## GERARCHIA
 
 Massimo **tre livelli visivi** per schermata:

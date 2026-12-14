@@ -358,6 +358,8 @@ export function useItemMutations() {
         writeLog(tx, {
           action: "ACQUIRE",
           itemName: draft.name.trim(),
+          itemId: createdId,
+          catalogId: draft.catalogId,
           quantity: amount,
           coins: null,
           fromLabel: "",
