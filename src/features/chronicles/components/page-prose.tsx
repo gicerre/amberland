@@ -32,7 +32,14 @@ export function PageEditor({
   value,
   entities,
   onChange,
+  label = "Testo della pagina",
+  placeholder = "Scrivi qui la cronaca. Con @ citi un personaggio, un luogo, un oggetto…",
+  compact = false,
 }: {
+  label?: string;
+  placeholder?: string;
+  /** Campo breve, senza la barra dei formati. */
+  compact?: boolean;
   /** Testo iniziale: l'editor poi tiene il proprio stato. */
   value: RichTextValue;
   /** Voci citabili con «@». */
@@ -49,7 +56,7 @@ export function PageEditor({
   onChangeRef.current = onChange;
   const [extensions] = useState(() =>
     buildExtensions(
-      "Scrivi qui la cronaca. Con @ citi un personaggio, un luogo, un oggetto…",
+      placeholder,
       buildMentionSuggestion(() => entitiesRef.current)
     )
   );
@@ -61,16 +68,17 @@ export function PageEditor({
     shouldRerenderOnTransaction: true,
     editorProps: {
       attributes: {
-        class: "rich-text min-h-64 focus:outline-none",
+        class: `rich-text focus:outline-none ${compact ? "tome-field" : "min-h-64"}`,
         role: "textbox",
         "aria-multiline": "true",
-        "aria-label": "Testo della pagina",
+        "aria-label": label,
       },
     },
     onUpdate: ({ editor }) => onChangeRef.current(editor.getJSON()),
   });
 
-  if (!editor) return <div className="min-h-64" />;
+  if (!editor) return <div className={compact ? "min-h-11" : "min-h-64"} />;
+  if (compact) return <EditorContent editor={editor} />;
 
   const insertImage = async (file: File | undefined) => {
     if (!file) return;

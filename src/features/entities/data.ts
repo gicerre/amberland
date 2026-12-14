@@ -18,9 +18,15 @@ import {
   setDoc,
   where,
   writeBatch,
+  type Transaction,
+  type UpdateData,
 } from "firebase/firestore";
 import { toast } from "sonner";
 
+import {
+  richTextToPlainText,
+  type RichTextValue,
+} from "@/components/shared/rich-text-utils";
 import { useAuth } from "@/features/auth/auth-provider";
 import { COLLECTIONS } from "@/lib/constants";
 import { db } from "@/lib/firebase/client";
@@ -33,7 +39,20 @@ import {
   type Relation,
 } from "@/types/entities";
 
-import { nextMilestones, readMilestones } from "./milestones";
+import { moveEntityToTrash, TRASH_KEY } from "@/features/trash/data";
+import { restoredValue, type ContentDiff } from "@/features/versions/content";
+import {
+  applyChanges,
+  changesFrom,
+  ConflictError,
+  findConflicts,
+  type Changes,
+} from "@/features/versions/merge";
+import { saveAskingOnConflict } from "@/features/versions/conflict";
+import { recordVersion } from "@/features/versions/record";
+import type { VersionOrigin } from "@/types/versions";
+
+import { nextMilestones, readMilestones, type Milestone } from "./milestones";
 import { ENTITY_REGISTRY } from "./registry";
 
 export type EntityInput = Omit<Entity, "id" | "createdAt" | "updatedAt">;
@@ -66,37 +85,152 @@ export const entityService = {
     return id;
   },
 
-  async update(id: string, data: Partial<EntityInput>): Promise<void> {
-    if (!data.fields && !data.visibility) return entityCrud.update(id, data);
+  /**
+   * Scrive solo ciò che è cambiato rispetto a `base`, la copia da cui è
+   * partito chi salva: le modifiche fatte nel frattempo da altri restano.
+   * Con `ask`, se il campo è lo stesso, lancia `ConflictError`; altrimenti
+   * vale l'ultimo gesto. Ritorna la modifica al contenuto, per annullarla.
+   */
+  async update(
+    id: string,
+    data: Partial<EntityInput>,
+    { base, ask = false, origin = "sheet", also }: SaveOptions = {}
+  ): Promise<ContentDiff | null> {
+    return writeEntity(
+      id,
+      (current) => {
+        const changes = changesFrom(base ?? current, data);
+        if (ask && base) {
+          const conflicts = findConflicts(current, base, changes);
+          if (conflicts.length > 0) throw new ConflictError(conflicts, changes);
+        }
+        return changes;
+      },
+      origin,
+      also
+    );
+  },
+
+  /** Toglie un avvenimento registrato, o lo rimette (annulla). */
+  async setMilestone(
+    id: string,
+    milestoneId: string,
+    milestone: Milestone | null
+  ): Promise<void> {
     const reference = doc(db, COLLECTIONS.entities, id);
     await runTransaction(db, async (tx) => {
       const snapshot = await tx.get(reference);
       if (!snapshot.exists()) throw new Error("Questa voce non esiste più.");
       const current = snapshot.data() as Entity;
-      // Si confronta con il documento vero, non con la copia a schermo.
-      const changed = nextMilestones(current, data, Date.now());
-      const milestones =
-        changed ??
-        (current.fields.milestones ? readMilestones(current) : undefined);
-      tx.update(reference, {
-        ...data,
-        ...(data.fields
-          ? { fields: { ...data.fields, ...(milestones ? { milestones } : {}) } }
-          : milestones
-            ? { "fields.milestones": milestones }
-            : {}),
-        updatedAt: serverTimestamp(),
-      });
-      if (changed && current.fields.kind === "PC") {
+      const milestones = { ...readMilestones(current) };
+      if (milestone) milestones[milestoneId] = milestone;
+      else delete milestones[milestoneId];
+      tx.update(reference, { fields: { ...current.fields, milestones } });
+      if (current.fields.kind === "PC") {
         tx.set(
           publicCardOf(id),
-          { createdAt: current.createdAt, milestones: changed },
-          { merge: true }
+          { createdAt: current.createdAt, milestones },
+          { mergeFields: ["createdAt", "milestones"] }
         );
       }
     });
   },
+
+  /** Riscrive i campi indicati (annulla, ripristino di una versione). */
+  async restore(
+    id: string,
+    values: Record<string, unknown>
+  ): Promise<ContentDiff | null> {
+    return writeEntity(
+      id,
+      () =>
+        new Map(
+          Object.entries(values).map(([path, value]) => [
+            path,
+            restoredValue(path, value),
+          ])
+        ),
+      "restore"
+    );
+  },
 };
+
+export interface SaveOptions {
+  base?: Entity;
+  ask?: boolean;
+  origin?: VersionOrigin;
+  /** Altre scritture da fare insieme, o per niente. */
+  also?: (tx: Transaction) => void;
+}
+
+async function writeEntity(
+  id: string,
+  decide: (current: Entity) => Changes,
+  origin: VersionOrigin,
+  also?: (tx: Transaction) => void
+): Promise<ContentDiff | null> {
+  const reference = doc(db, COLLECTIONS.entities, id);
+  return runTransaction(db, async (tx) => {
+    const snapshot = await tx.get(reference);
+    if (!snapshot.exists()) throw new Error("Questa voce non esiste più.");
+    // Si confronta con il documento vero, non con la copia a schermo.
+    const current = { ...snapshot.data(), id } as Entity;
+    const changes = decide(current);
+    also?.(tx);
+    if (changes.size === 0) return null;
+
+    const next = applyChanges(current, changes);
+    const happened = nextMilestones(current, next, Date.now());
+    // Gli avvenimenti non li scrive mai chi salva: valgono quelli registrati.
+    const milestones =
+      happened ?? (current.fields.milestones ? readMilestones(current) : null);
+    const fields = { ...next.fields };
+    delete fields.milestones;
+    if (milestones) fields.milestones = milestones as unknown as Entity["fields"][string];
+
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    for (const path of changes.keys()) {
+      const key = path.split(".")[0] as keyof Entity;
+      if (key !== "fields") patch[key] = next[key];
+    }
+    if (current.type === "chronicle" && changes.has("description")) {
+      patch.chronicle = {
+        ...next.chronicle,
+        contentText: richTextToPlainText(next.description as RichTextValue),
+      };
+    }
+    const touchesFields = [...changes.keys()].some((path) => path.startsWith("fields."));
+    if (touchesFields || happened) patch.fields = fields;
+    tx.update(reference, patch as UpdateData<Entity>);
+
+    if (current.fields.kind === "PC") {
+      // Ciò che della scheda è pubblico; classi ed equipaggiamento li
+      // aggiorna chi modifica la scheda di gioco (`writePublicCard`).
+      const card = {
+        name: next.name,
+        imageUrl: next.imageUrl,
+        race: String(next.fields.race ?? ""),
+        status: String(next.fields.status ?? "ALIVE"),
+        isDead: next.fields.isDead === true,
+        partyMember: next.fields.partyMember === true,
+        ...(happened
+          ? { createdAt: current.createdAt, milestones: happened }
+          : {}),
+      };
+      // Ogni campo si sostituisce per intero: unendo le mappe, un avvenimento
+      // annullato resterebbe sulla card.
+      tx.set(publicCardOf(id), card, { mergeFields: Object.keys(card) });
+    }
+    return recordVersion(
+      tx,
+      { id, type: current.type, ownerId: current.ownerId ?? "" },
+      current,
+      next,
+      origin
+    );
+  });
+}
+
 const relationService = createCrudService<Relation, RelationInput>(
   COLLECTIONS.relations
 );
@@ -290,6 +424,19 @@ export async function syncNoteLinkNames(entityId: string, newName: string) {
   await batch.commit();
 }
 
+/**
+ * I collegamenti sono per id, quindi non si perdono: qui si allinea il nome
+ * che relazioni e note portano con sé.
+ */
+export async function syncNames(entityId: string, name: string) {
+  await Promise.all([
+    // Un giocatore non può scrivere le relazioni: quel nome è solo una copia,
+    // e non deve far sembrare fallito un salvataggio riuscito.
+    syncRelationNames(entityId, name).catch(() => undefined),
+    syncNoteLinkNames(entityId, name),
+  ]);
+}
+
 async function deleteEntityCascade(entity: Entity) {
   // Blocca l'eliminazione se esistono figli geografici
   const children = await getDocs(
@@ -305,18 +452,7 @@ async function deleteEntityCascade(entity: Entity) {
     );
   }
 
-  // Rimuove le relazioni in entrambe le direzioni
-  const relationsRef = collection(db, COLLECTIONS.relations);
-  const [asA, asB] = await Promise.all([
-    getDocs(query(relationsRef, where("aId", "==", entity.id))),
-    getDocs(query(relationsRef, where("bId", "==", entity.id))),
-  ]);
-  const batch = writeBatch(db);
-  [...asA.docs, ...asB.docs].forEach((document) => batch.delete(document.ref));
-  batch.delete(privateDocRef(entity.id));
-  batch.delete(publicCardOf(entity.id));
-  batch.delete(doc(db, COLLECTIONS.entities, entity.id));
-  await batch.commit();
+  await moveEntityToTrash(entity.id);
 }
 
 export function useEntityMutations() {
@@ -356,35 +492,75 @@ export function useEntityMutations() {
       entity,
       data,
       privateData,
+      ask = false,
+      origin,
+      also,
     }: {
+      /** La copia da cui è partito chi salva. */
       entity: Entity;
       data: Partial<EntityInput>;
       privateData?: EntityPrivate;
+      /** Moduli: chiede come risolvere un conflitto. */
+      ask?: boolean;
+      origin?: VersionOrigin;
+      also?: (tx: Transaction) => void;
     }) => {
-      await entityService.update(entity.id, data);
+      const diff = await saveAskingOnConflict(entity.type, data, entity, (data, base) =>
+        entityService.update(entity.id, data, { base, ask, origin, also })
+      );
       if (privateData) await savePrivate(entity.id, privateData);
-      if (data.name && data.name !== entity.name) {
-        // I collegamenti sono per ID (mai persi); qui allineiamo il nome
-        // denormalizzato in relazioni e note collegate.
-        await Promise.all([
-          syncRelationNames(entity.id, data.name),
-          syncNoteLinkNames(entity.id, data.name),
-        ]);
-      }
+      if (diff?.after.name) await syncNames(entity.id, String(diff.after.name));
+      return diff;
     },
-    onSuccess: () => {
+    onSuccess: (diff, { entity }) => {
       invalidate();
-      toast.success("Modifiche salvate");
+      toast.success("Modifiche salvate", undoAction(entity.id, diff));
     },
     onError: (error: Error) =>
       toast.error("Salvataggio non riuscito", { description: error.message }),
   });
 
+  /** Riporta i campi indicati ai valori di prima. */
+  const restore = useMutation({
+    mutationFn: async ({
+      id,
+      values,
+    }: {
+      id: string;
+      values: Record<string, unknown>;
+    }) => {
+      const diff = await entityService.restore(id, values);
+      if (diff?.after.name) await syncNames(id, String(diff.after.name));
+      return diff;
+    },
+    onSuccess: () => {
+      invalidate();
+      toast.success("Versione precedente ripristinata");
+    },
+    onError: (error: Error) =>
+      toast.error("Ripristino non riuscito", { description: error.message }),
+  });
+
+  /** L'azione «Annulla» accanto alla conferma di salvataggio. */
+  const undoAction = (id: string, diff: ContentDiff | null) =>
+    diff
+      ? {
+          action: {
+            label: "Annulla",
+            onClick: () => restore.mutate({ id, values: diff.before }),
+          },
+          duration: 10_000,
+        }
+      : undefined;
+
   const remove = useMutation({
     mutationFn: (entity: Entity) => deleteEntityCascade(entity),
     onSuccess: (_data, entity) => {
       invalidate();
-      toast.success("Rimosso dalle cronache", { description: entity.name });
+      void queryClient.invalidateQueries({ queryKey: [TRASH_KEY] });
+      toast.success("Spostato nel cestino", {
+        description: `«${entity.name}» si può recuperare dal Libro delle Cronache.`,
+      });
     },
     onError: (error: Error) =>
       toast.error("Eliminazione non riuscita", { description: error.message }),
@@ -411,7 +587,7 @@ export function useEntityMutations() {
       toast.error("Operazione non riuscita", { description: error.message }),
   });
 
-  return { create, update, remove, setVisibility };
+  return { create, update, restore, remove, setVisibility };
 }
 
 /* ------------------------------------------------------------------ */

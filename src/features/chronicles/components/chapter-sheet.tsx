@@ -4,7 +4,7 @@ import { EyeOff } from "lucide-react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
 import {
   isEmptyRichText,
@@ -12,22 +12,32 @@ import {
   type RichTextValue,
 } from "@/components/shared/rich-text-utils";
 import { HISTORY_TYPE_LABELS } from "@/features/characters/constants";
-import { ENTITY_REGISTRY } from "@/features/entities/registry";
 import type { EntityType } from "@/types/entities";
 
 import {
   chapterRubric,
   milestoneSentence,
+  recordName,
   type AcquisitionRecord,
   type BookRecord,
   type DeclarationRecord,
-  type MilestoneRecord,
   type NoteRecord,
   type RecordLink,
   type RecordSource,
-  type RegisterSheet,
 } from "../book";
+import {
+  outcomeOf,
+  passageLines,
+  readFacts,
+  type Fact,
+  type LongFact,
+} from "../facts";
+import type { RegisterSheet } from "../sheets";
 import { Folio } from "./folio";
+import { ItemMenu } from "./item-menu";
+import { MarginNotes } from "./margin-notes";
+import { RecordForm } from "./record-form";
+import { useTome } from "./tome-context";
 
 const PageText = dynamic(
   () => import("./page-prose").then((module) => module.PageText),
@@ -58,52 +68,8 @@ const LAYOUTS: Record<EntityType, Layout> = {
   chronicle: "view",
 };
 
-/** Campi che il libro racconta altrove, o che servono solo all'app. */
-const SKIPPED_FIELDS = new Set(["status", "partyMember", "conservabile"]);
-/** Stati di partenza ovvi: non aggiungono nulla alla dichiarazione. */
-const PLAIN_STATUSES = new Set(["", "ALIVE", "AVAILABLE"]);
 /** Sotto questa lunghezza un capolettera pesa più del testo. */
 const DROP_CAP_FROM = 280;
-
-interface Fact {
-  label: string;
-  value: string;
-}
-/** Un campo disteso: testo semplice, o formattato se salvato dalla scheda. */
-interface LongFact {
-  label: string;
-  value: RichTextValue;
-}
-
-/** I campi della scheda: brevi (tratti) e distesi (paragrafi). */
-function readFacts(source: RecordSource, initialStatus?: string) {
-  const { fields } = ENTITY_REGISTRY[source.type];
-  const short: Fact[] = [];
-  const long: LongFact[] = [];
-  for (const field of fields) {
-    const raw = source.fields[field.key];
-    if (SKIPPED_FIELDS.has(field.key) || !raw) continue;
-    if (field.kind === "textarea") {
-      const value = raw as RichTextValue;
-      if (!isEmptyRichText(value)) long.push({ label: field.label, value });
-      continue;
-    }
-    if (typeof raw === "object") continue;
-    const value =
-      field.kind === "switch"
-        ? "Sì"
-        : (field.options?.find((option) => option.value === raw)?.label ??
-          String(raw));
-    short.push({ label: field.label, value });
-  }
-  const status = fields
-    .find((field) => field.key === "status")
-    ?.options?.find((option) => option.value === initialStatus);
-  if (initialStatus && status && !PLAIN_STATUSES.has(initialStatus)) {
-    short.push({ label: "Stato", value: status.label });
-  }
-  return { short: [...short, ...source.facts], long };
-}
 
 /* ------------------------------ Pezzi ------------------------------ */
 
@@ -174,10 +140,7 @@ function Passage({ label, value }: LongFact) {
       </section>
     );
   }
-  const lines = value
-    .split("\n")
-    .map((line) => line.replace(/^\s*[•\-*–]\s*/, "").trim())
-    .filter(Boolean);
+  const lines = passageLines(value);
   return (
     <section className="tome-passage">
       <h3>{label}</h3>
@@ -295,20 +258,6 @@ function Declaration({ record }: { record: DeclarationRecord }) {
   );
 }
 
-/** Di una missione si ricorda cosa chiedeva, o cosa ha lasciato. */
-function outcomeOf({ source, milestone }: MilestoneRecord): LongFact[] {
-  if (source.type !== "quest") return [];
-  const wanted =
-    milestone.to === "COMPLETED"
-      ? "rewards"
-      : milestone.to === "ACTIVE" || milestone.to === "NEXT"
-        ? "objectives"
-        : null;
-  const field = ENTITY_REGISTRY.quest.fields.find(({ key }) => key === wanted);
-  const value = field && (source.fields[field.key] as RichTextValue);
-  return field && !isEmptyRichText(value) ? [{ label: field.label, value }] : [];
-}
-
 function Happening({
   record,
   source,
@@ -407,19 +356,37 @@ function Chapter({ record }: { record: BookRecord }) {
 }
 
 /** Il nome del foglio per chi naviga: quello del suo primo capitolo. */
-export function sheetName({ records: [first] }: RegisterSheet): string {
-  const name =
-    first.kind === "note"
-      ? first.note.title
-      : first.kind === "acquisition"
-        ? first.name
-        : first.source.name;
-  return `${chapterRubric(first)}, ${name}`;
+export function registerName({ records: [first] }: RegisterSheet): string {
+  return `${chapterRubric(first)}, ${recordName(first)}`;
+}
+
+/** Una registrazione sul suo foglio: in lettura, o in modifica sul posto. */
+function RecordSection({ record }: { record: BookRecord }) {
+  const tome = useTome();
+  const [annotating, setAnnotating] = useState(false);
+  const editing = tome.editing === record.key;
+  return (
+    <section className="tome-chapter" data-item={record.key}>
+      {editing ? (
+        <RecordForm record={record} onClose={tome.stopEditing} />
+      ) : (
+        <>
+          <ItemMenu item={record} onAnnotate={() => setAnnotating(true)} />
+          <Chapter record={record} />
+        </>
+      )}
+      <MarginNotes
+        itemKey={record.key}
+        adding={annotating}
+        onDone={() => setAnnotating(false)}
+      />
+    </section>
+  );
 }
 
 /**
- * Un foglio di capitoli nati dal mondo, letti dalle loro fonti. Non si
- * modificano qui: il titolo porta alla scheda, dove il testo si cambia.
+ * Un foglio di registrazioni, lette dalle loro fonti. Modificarle qui
+ * significa modificare la fonte (record-form).
  */
 export function ChapterSheet({
   sheet,
@@ -431,11 +398,9 @@ export function ChapterSheet({
   total: number;
 }) {
   return (
-    <article className="tome-sheet" aria-label={sheetName(sheet)}>
+    <article className="tome-sheet" aria-label={registerName(sheet)}>
       {sheet.records.map((record) => (
-        <section key={record.key} className="tome-chapter">
-          <Chapter record={record} />
-        </section>
+        <RecordSection key={record.key} record={record} />
       ))}
       <Folio number={number} total={total} />
     </article>

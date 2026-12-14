@@ -553,6 +553,26 @@ export function usePcLinkedIds(characterId: string | undefined): Set<string> {
 /* Mutazioni specifiche dei personaggi                                */
 /* ------------------------------------------------------------------ */
 
+/** Ciò che cambia in un personaggio quando cambia il suo stato. */
+export function characterStatusPatch(
+  entity: Pick<Entity, "fields" | "history">,
+  status: CharacterStatus
+) {
+  const historyType: CharacterHistoryType =
+    status === "DEAD"
+      ? "DEATH"
+      : entity.fields.status === "DEAD"
+        ? "RESURRECTION"
+        : "STATUS";
+  return {
+    fields: { ...entity.fields, status, isDead: status === "DEAD" },
+    history: [
+      ...(entity.history ?? []),
+      makeHistoryEntry(historyType, HISTORY_TYPE_LABELS[historyType]),
+    ],
+  };
+}
+
 export function useCharacterMutations() {
   const queryClient = useQueryClient();
   const invalidate = () => {
@@ -593,18 +613,7 @@ export function useCharacterMutations() {
     }) => {
       const previous = entity.fields.status as CharacterStatus | undefined;
       if (previous === status) return;
-      const isDead = status === "DEAD";
-      const wasDead = previous === "DEAD";
-      const historyType: CharacterHistoryType = isDead
-        ? "DEATH"
-        : wasDead
-          ? "RESURRECTION"
-          : "STATUS";
-      const history = [
-        ...(entity.history ?? []),
-        makeHistoryEntry(historyType, HISTORY_TYPE_LABELS[historyType]),
-      ];
-      const fields = { ...entity.fields, status, isDead };
+      const { fields, history } = characterStatusPatch(entity, status);
       await entityService.update(entity.id, { fields, history });
       // Mantiene allineata la card pubblica del PC.
       if (entity.fields.kind === "PC") {

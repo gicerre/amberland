@@ -14,7 +14,7 @@ Due materiali, mai mescolati:
 | | Pagine scritte a mano | Capitoli nati dal mondo |
 | --- | --- | --- |
 | Dove vivono | documenti `type: "chronicle"` | **da nessuna parte**: si leggono dalla fonte |
-| Chi li cambia | Master e Admin, sul foglio | chi modifica la scheda o la nota |
+| Chi li cambia | Master e Admin, sul foglio | chi può modificare la scheda o la nota, da lì **o dal foglio** |
 | Posizione | `pageOrder` | l'istante in cui la cosa è accaduta |
 
 Il libro è una **vista** (`buildBook` in `book.ts`). Non esiste una copia dei
@@ -46,7 +46,7 @@ Operazioni e loro effetto:
 | Cambio di stato, party, livello | capitolo nuovo |
 | Ritorno allo stato di prima entro 10 minuti | annulla l'avvenimento: era una correzione |
 | Oggetto aggiunto a Borsa o zaino | capitolo nuovo; entro 24 ore dalla creazione della scheda è lo stesso capitolo |
-| Eliminazione di una voce o nota | i suoi capitoli spariscono |
+| Eliminazione di una voce o nota | i suoi capitoli spariscono; dal cestino si recuperano |
 
 **Fuori dal libro:** monete, scambi fra zaini, consumi, punti ferita, obiettivi
 personali, note e segreti del Master, schede riservate, note automatiche delle
@@ -59,7 +59,7 @@ missioni (ripetono gli avvenimenti).
 `entityService.update`, unico punto da cui passano tutte le modifiche, nella
 stessa transazione che cambia lo stato, confrontando con il documento reale.
 Sta dentro `fields` perché è la sola parte delle missioni che le Rules lasciano
-scrivere ai giocatori: **le Rules non cambiano**. Per le voci precedenti gli
+scrivere ai giocatori. Per le voci precedenti gli
 avvenimenti si ricostruiscono da `startedAt`/`completedAt` e dallo storico; i
 passaggi di cui non si conosce l'esito restano fuori.
 
@@ -92,18 +92,71 @@ capitoli lunghi hanno un foglio proprio, i brevi lo condividono.
 pagina e legami sono calcolati su quello, così nulla di nascosto trapela. Il
 Master vede anche le voci nascoste, segnalate.
 
-**Scrittura.** Solo Master e Admin, sul foglio, una pagina alla volta: in fondo
+**Scrittura delle pagine.** Solo Master e Admin, sul foglio, una pagina alla volta: in fondo
 o fra due fogli qualsiasi. Ogni pagina si modifica, si sposta scegliendo il
 nuovo punto, si mostra o nasconde, si elimina. Le nuove nascono nascoste.
 
 **Collegamenti delle pagine a mano.** A margine, per tipo, con etichetta
 facoltativa; una `@menzione` li aggiunge da sola.
 
+**Modifica dal libro.** Le registrazioni si modificano sul posto e il modulo
+dice sempre che cosa si sta cambiando: la scheda originale (vale in tutta
+l'app), la nota del Diario, oppure il solo testo del libro. Permessi uguali al
+resto dell'app: il Master tutto; chi gioca il proprio PG, le proprie note e
+l'avanzamento delle missioni.
+
+**Ricerca e indice** (`search.ts`, `companion.tsx`). Tutto il testo, senza badare
+ad accenti e maiuscole; "fra virgolette" cerca la frase. Filtri per tipo,
+origine e data di modifica. Il risultato apre il punto esatto, evidenziato
+(`locate.ts`, CSS Custom Highlight API). L'indice si compila da sé.
+
+**Capitoli e sezioni** (`sheets.ts`, `chapters-data.ts`). Li apre il Master. Un
+capitolo è un titolo con una posizione e un elenco di pagine: scioglierlo non
+tocca le pagine.
+
+**Segni di chi legge** (`reader.ts`). Segnalibri, preferiti, note a margine e
+ultima pagina letta sono personali: `personal_areas/{uid}.tome`, o il browser
+per chi è in visita.
+
+**Modalità lettura.** `/cronache?lettura=1`: un foglio alla volta, dal punto in
+cui si era rimasti; frecce per voltare, testo ingrandibile.
+
+## Salvataggi, versioni, cestino
+
+Codice in `features/versions` e `features/trash`.
+
+- **Fusione per campo.** Ogni modulo manda solo i campi cambiati e la base da
+  cui è partito. Se nel frattempo qualcun altro ha cambiato *lo stesso* campo,
+  una finestra mostra le due versioni e chiede quale tenere; campi diversi si
+  sommano. Le azioni rapide (stato, visibilità) non chiedono. La scheda del
+  personaggio (`/pg`) salva invece senza confronto: vale l'ultimo.
+- **`versions`**: una copia prima di ogni modifica, con chi, quando e da dove. Si
+  confrontano e si ripristinano dal menu della voce. Le Rules vietano di
+  cambiarle. La cronologia comincia dalla pubblicazione di questa versione.
+- **`trash`**: ciò che si elimina ci finisce con i suoi legami e torna con lo
+  stesso id.
+
+Le due collezioni e `tome_chapters` richiedono le **Rules nuove**: senza, ogni
+salvataggio fallisce, perché la copia di versione sta nella stessa transazione.
+
+## Esportazione e stampa
+
+Codice in `chronicles/export`. Un solo modello (`composeBook`) alimenta PDF
+(`pdfmake`), Word (`docx`), EPUB (`fflate`) e stampa (PDF su fondo bianco).
+Tutto il libro, alcuni capitoli o pagine scelte, con indice, numeri di pagina e
+immagini. Il nascosto è escluso finché il Master non lo include. Le librerie si
+caricano solo all'uso.
+
+- Le immagini si scaricano da Cloudinary e si riducono a 1000 px.
+- I caratteri in `public/fonts` (licenza OFL) sono incorporati; i simboli che
+  non contengono vengono tolti (`glyphs.ts`).
+- Word calcola i numeri dell'indice all'apertura: chiede conferma, è normale.
+
 ## Aspetto
 
 Eccezione autorizzata alla Design Constitution (che vieta texture e
 capilettera), valida **solo** per i fogli di questa sezione: carta antica con
-grana discreta, Caudex, capolettera, rubrica in rosso scuro, numeri romani.
+grana discreta, Caudex, capolettera, rubrica in rosso scuro, numeri in cifre come nell'indice.
 Stili in `src/features/chronicles/tome.css`, tutti sotto `.tome`.
 
 I capitoli nati dal mondo hanno titoletto, nome e un'impaginazione per tipo:

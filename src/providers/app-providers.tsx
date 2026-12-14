@@ -7,6 +7,7 @@ import { useState } from "react";
 import { LightboxProvider } from "@/components/shared/lightbox";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/features/auth/auth-provider";
+import { ConflictHost } from "@/features/versions/conflict";
 
 /**
  * Provider globali dell'applicazione: React Query, autenticazione,
@@ -35,6 +36,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         <MotionConfig reducedMotion="user">
           <TooltipProvider delayDuration={200}>
             <LightboxProvider>{children}</LightboxProvider>
+            <ConflictHost />
           </TooltipProvider>
         </MotionConfig>
       </AuthProvider>

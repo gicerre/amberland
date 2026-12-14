@@ -43,6 +43,9 @@ export interface RecordSource {
   facts: { label: string; value: string }[];
   /** Non leggibile dai giocatori (solo il Master può vederla qui). */
   hidden: boolean;
+  /** Nascita e ultima modifica della voce, in millisecondi; 0 = ignota. */
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface RecordLink {
@@ -73,6 +76,7 @@ export interface DeclarationRecord extends RecordBase {
 export interface MilestoneRecord extends RecordBase {
   kind: "milestone";
   source: RecordSource;
+  milestoneId: string;
   milestone: Milestone;
 }
 
@@ -80,6 +84,7 @@ export interface MilestoneRecord extends RecordBase {
 export interface HistoryRecord extends RecordBase {
   kind: "history";
   source: RecordSource;
+  entryId: string;
   title: string;
   detail: string;
 }
@@ -93,6 +98,8 @@ export interface AcquisitionRecord extends RecordBase {
   imageUrl: string;
   /** La scheda nel catalogo, se esiste ed è leggibile. */
   sourceId: string | null;
+  /** L'oggetto posseduto, se c'è ancora: è la fonte di nome e note. */
+  itemId: string | null;
   /** Testo completo, o l'inizio se il resto è già nel capitolo dell'oggetto. */
   description: string;
 }
@@ -116,6 +123,7 @@ export interface PageItem {
   key: string;
   position: number;
   page: Entity;
+  links: RecordLink[];
 }
 
 /** Il foglio in scrittura, nel punto in cui nascerà la pagina. */
@@ -123,6 +131,8 @@ export interface DraftItem {
   kind: "draft";
   key: "draft";
   position: number;
+  /** Il capitolo in cui si sta scrivendo. */
+  chapterId: string | null;
 }
 
 export type BookItem = PageItem | DraftItem | BookRecord;
@@ -188,10 +198,16 @@ function fromEntity(entity: Entity): RecordSource {
     tags: entity.tags ?? [],
     facts: [],
     hidden: !["PUBLIC", "PARTY_ONLY"].includes(entity.visibility),
+    createdAt: millis(entity.createdAt),
+    updatedAt: millis(entity.updatedAt),
   };
 }
 
-function fromCard(id: string, card: EntityPublicCard): RecordSource {
+function fromCard(
+  id: string,
+  card: EntityPublicCard,
+  entity?: Entity
+): RecordSource {
   return {
     id,
     type: "character",
@@ -214,6 +230,8 @@ function fromCard(id: string, card: EntityPublicCard): RecordSource {
       { label: "Interpretato da", value: card.ownerName },
     ].filter((fact) => fact.value),
     hidden: false,
+    createdAt: millis(card.createdAt) || millis(entity?.createdAt),
+    updatedAt: millis(entity?.updatedAt),
   };
 }
 
@@ -277,6 +295,7 @@ export function buildBook(sources: BookSources): BookItem[] {
         position: Math.max(milestone.at, position),
         hidden: source.hidden,
         source,
+        milestoneId: id,
         milestone,
       });
     }
@@ -290,12 +309,13 @@ export function buildBook(sources: BookSources): BookItem[] {
       key: page.id,
       position: positions.get(page.id)!,
       page,
+      links: linksOf.get(page.id) ?? [],
     });
   }
 
   for (const { id, card } of cards) {
     addSource(
-      fromCard(id, card),
+      fromCard(id, card, entityById.get(id)),
       millis(card.createdAt) || millis(entityById.get(id)?.createdAt),
       (card.milestones ?? {}) as Milestones
     );
@@ -306,7 +326,7 @@ export function buildBook(sources: BookSources): BookItem[] {
     const card = cardById.get(entity.id);
     // Di un PG lo storico è privato: nel libro lo vede solo il Master.
     const source = card
-      ? { ...fromCard(entity.id, card), hidden: true }
+      ? { ...fromCard(entity.id, card, entity), hidden: true }
       : fromEntity(entity);
     if (!card) addSource(source, millis(entity.createdAt), readMilestones(entity));
     for (const entry of entity.history ?? []) {
@@ -318,6 +338,7 @@ export function buildBook(sources: BookSources): BookItem[] {
         position: Math.max(at, declared.get(entity.id)?.position ?? 0),
         hidden: source.hidden,
         source,
+        entryId: entry.id,
         title: entry.title,
         detail: entry.detail,
       });
@@ -346,6 +367,7 @@ export function buildBook(sources: BookSources): BookItem[] {
       quantity: entry.quantity,
       place: entry.place,
       sourceId: chapter?.source.id ?? null,
+      itemId: owned?.id ?? null,
       description: chapter
         ? excerpt(
             richTextToPlainText(chapter.source.description as RichTextValue)
@@ -382,75 +404,6 @@ export function sortItems(items: BookItem[]): BookItem[] {
       RANK[a.kind] - RANK[b.kind] ||
       a.key.localeCompare(b.key)
   );
-}
-
-/* ------------------------------ Fogli ------------------------------ */
-
-export interface RegisterSheet {
-  kind: "register";
-  key: string;
-  records: BookRecord[];
-}
-export type Sheet = PageItem | DraftItem | RegisterSheet;
-
-/** Quanto testo sta su un foglio, in caratteri circa. */
-const SHEET_CAPACITY = 1500;
-
-/** Lo spazio che un capitolo occupa, titolo e figure compresi. */
-function weight(record: BookRecord): number {
-  const length = (text: unknown) =>
-    richTextToPlainText(text as RichTextValue).length;
-  switch (record.kind) {
-    case "declaration":
-      return (
-        500 + length(record.source.description) + (record.source.imageUrl ? 500 : 0)
-      );
-    case "note":
-      return 400 + length(record.note.content);
-    case "acquisition":
-      return 350 + record.description.length;
-    default:
-      return 350;
-  }
-}
-
-/**
- * Raccoglie i capitoli brevi sullo stesso foglio: quelli lunghi ne hanno uno
- * proprio. Una pagina scritta a mano ha il suo foglio.
- */
-export function paginate(items: BookItem[]): Sheet[] {
-  const sheets: Sheet[] = [];
-  let open: RegisterSheet | null = null;
-  let used = 0;
-  for (const item of items) {
-    if (item.kind === "page" || item.kind === "draft") {
-      sheets.push(item);
-      open = null;
-      continue;
-    }
-    const size = weight(item);
-    if (!open || used + size > SHEET_CAPACITY) {
-      open = { kind: "register", key: item.key, records: [] };
-      used = 0;
-      sheets.push(open);
-    }
-    open.records.push(item);
-    used += size;
-  }
-  return sheets;
-}
-
-export function sheetBounds(sheet: Sheet): { first: number; last: number } {
-  return sheet.kind === "register"
-    ? { first: sheet.records[0].position, last: sheet.records.at(-1)!.position }
-    : { first: sheet.position, last: sheet.position };
-}
-
-/** Il foglio contiene la pagina, la voce o la registrazione cercata. */
-export function sheetHas(sheet: Sheet, key: string): boolean {
-  return sheet.kind === "register"
-    ? sheet.records.some((record) => record.key === key)
-    : sheet.key === key;
 }
 
 /* ------------------------------ Parole ----------------------------- */
@@ -567,4 +520,35 @@ function milestoneRubric(type: EntityType, { kind, to = "" }: Milestone): string
   if (kind === "party") return to === "IN" ? "Nuovo compagno" : "Un addio";
   if (kind === "level") return "Nuovo livello";
   return MILESTONE_RUBRICS[type]?.[to] ?? "Cambiamento";
+}
+
+/** Il nome proprio di una registrazione. */
+export function recordName(record: BookRecord): string {
+  switch (record.kind) {
+    case "note":
+      return record.note.title || "Senza titolo";
+    case "acquisition":
+      return record.name;
+    default:
+      return record.source.name;
+  }
+}
+
+/** La scheda da cui nasce una registrazione, se ne ha una. */
+export function recordSourceId(record: BookRecord): string | null {
+  if (record.kind === "note") return null;
+  return record.kind === "acquisition" ? record.sourceId : record.source.id;
+}
+
+/** Categoria di un elemento del libro, per indice e filtri. */
+export type BookCategory = EntityType | "note";
+
+export function itemCategory(item: PageItem | BookRecord): BookCategory {
+  if (item.kind === "page") return "chronicle";
+  if (item.kind === "note") return "note";
+  return item.kind === "acquisition" ? "item" : item.source.type;
+}
+
+export function itemName(item: PageItem | BookRecord): string {
+  return item.kind === "page" ? item.page.name : recordName(item);
 }

@@ -18,3 +18,20 @@ export interface ChronicleData {
   sortKey?: number;
   sequence?: number;
 }
+
+/**
+ * Documento `tome_chapters/{id}` — un capitolo del libro, o una sua sezione
+ * (`parentId`). Non contiene testi: elenca ciò che raccoglie, per chiave.
+ * Vedi docs/CRONACHE.md.
+ */
+export interface TomeChapter {
+  id: string;
+  title: string;
+  subtitle: string;
+  /** Posto nel libro, o fra le sezioni: stesso asse di `pageOrder`. */
+  position: number;
+  parentId: string | null;
+  /** Pagine e registrazioni raccolte; l'ordine è quello naturale del libro. */
+  members: string[];
+  visibility: "PUBLIC" | "MASTER_ONLY";
+}

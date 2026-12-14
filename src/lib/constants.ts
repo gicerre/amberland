@@ -30,6 +30,12 @@ export const COLLECTIONS = {
   noteLinks: "note_links",
   /** Cronologia operazioni sulle note. */
   noteLog: "note_log",
+  /** Cronologia del contenuto di voci, pagine e note (append-only). */
+  versions: "versions",
+  /** Voci e note eliminate, recuperabili. */
+  trash: "trash",
+  /** Capitoli e sezioni del Libro delle Cronache. */
+  tomeChapters: "tome_chapters",
 } as const;
 
 /**

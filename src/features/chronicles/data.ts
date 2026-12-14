@@ -7,6 +7,7 @@ import {
   getDocs,
   query,
   serverTimestamp,
+  Transaction,
   where,
   writeBatch,
   type WriteBatch,
@@ -26,26 +27,30 @@ import {
   buildEntityInput,
   entityService,
   fetchEntitiesByIds,
-  syncNoteLinkNames,
-  syncRelationNames,
+  syncNames,
   useAllEntities,
   useAllRelations,
+  useEntityMutations,
   useRelations,
 } from "@/features/entities/data";
 import { ITEM_LOG_KEY, usePartyItems } from "@/features/items/data";
 import { useAllNoteLinks, useNotes } from "@/features/party/diary/data";
+import { saveAskingOnConflict } from "@/features/versions/conflict";
 import { COLLECTIONS } from "@/lib/constants";
 import { db } from "@/lib/firebase/client";
 import type { Entity, RichText } from "@/types/entities";
 
 import { buildBook, type Acquisition } from "./book";
 import type { PageLink } from "./components/page-links";
-import { hasOrder, pagePositions, positionIn, type Slot } from "./order";
+import { hasOrder, pagePositions, positionIn } from "./order";
+import { CHAPTERS_KEY, placeInChapter } from "./chapters-data";
+import type { BookSlot } from "./sheets";
 
 /* ============================================================
  * Libro delle Cronache — lettura del mondo, scrittura delle pagine.
- * Le registrazioni automatiche si leggono dalle loro fonti e da qui non si
- * modificano mai. Si scrivono solo le pagine, una alla volta, in un batch.
+ * Le registrazioni automatiche si leggono dalle loro fonti: modificarle dal
+ * libro significa modificare la fonte (record-form). Qui si scrivono le
+ * pagine, che appartengono al libro.
  * ============================================================ */
 
 /** I ritrovamenti: quelli di oggi e quelli del vecchio registro della Borsa. */
@@ -210,13 +215,17 @@ async function settleInherited(batch: WriteBatch, exceptId?: string) {
   }
 }
 
-function addRelations(
-  batch: WriteBatch,
+export function removeRelations(tx: Transaction, ids: string[]) {
+  for (const id of ids) tx.delete(doc(db, COLLECTIONS.relations, id));
+}
+
+export function addRelations(
+  batch: WriteBatch | Transaction,
   page: Pick<Entity, "id" | "type" | "name">,
   links: PageLink[]
 ) {
   for (const { entity, label } of links) {
-    batch.set(doc(collection(db, COLLECTIONS.relations)), {
+    const relation = {
       aId: page.id,
       aType: page.type,
       aName: page.name,
@@ -226,7 +235,10 @@ function addRelations(
       label,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    const reference = doc(collection(db, COLLECTIONS.relations));
+    if (batch instanceof Transaction) batch.set(reference, relation);
+    else batch.set(reference, relation);
   }
 }
 
@@ -235,6 +247,7 @@ const plainText = (text: RichText) =>
 
 export function usePageMutations() {
   const queryClient = useQueryClient();
+  const { restore } = useEntityMutations();
 
   // Attesa dai chiamanti: il foglio in scrittura si chiude quando il libro
   // aggiornato è già a schermo.
@@ -242,6 +255,7 @@ export function usePageMutations() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: [ENTITIES_KEY] }),
       queryClient.invalidateQueries({ queryKey: [RELATIONS_KEY] }),
+      queryClient.invalidateQueries({ queryKey: [CHAPTERS_KEY] }),
     ]);
 
   /** Aggiunge una pagina nuova, senza toccare il contenuto delle altre. */
@@ -252,7 +266,7 @@ export function usePageMutations() {
       links,
     }: {
       draft: PageDraft;
-      slot: Slot;
+      slot: BookSlot;
       links: PageLink[];
     }) => {
       const reference = doc(collection(db, COLLECTIONS.entities));
@@ -271,6 +285,7 @@ export function usePageMutations() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      if (slot.chapterId) await placeInChapter(batch, reference.id, slot.chapterId);
       await settleInherited(batch);
       addRelations(batch, { id: reference.id, type: "chronicle", name: input.name }, links);
       await batch.commit();
@@ -300,32 +315,49 @@ export function usePageMutations() {
       removed: string[];
     }) => {
       const name = draft.name.trim();
-      const batch = writeBatch(db);
-      batch.update(entityRef(page.id), {
-        name,
-        description: draft.description,
-        imageUrl: draft.imageUrl,
-        "chronicle.subtitle": draft.subtitle.trim(),
-        "chronicle.authorInWorld": draft.authorInWorld.trim(),
-        "chronicle.contentText": plainText(draft.description),
-        updatedAt: serverTimestamp(),
-      });
-      for (const id of removed) {
-        batch.delete(doc(db, COLLECTIONS.relations, id));
-      }
-      addRelations(batch, { id: page.id, type: page.type, name }, added);
-      await batch.commit();
-
-      if (name !== page.name) {
-        await Promise.all([
-          syncRelationNames(page.id, name),
-          syncNoteLinkNames(page.id, name),
-        ]);
-      }
+      const diff = await saveAskingOnConflict(
+        "chronicle",
+        {
+          name,
+          description: draft.description,
+          imageUrl: draft.imageUrl,
+          chronicle: {
+            ...page.chronicle,
+            subtitle: draft.subtitle.trim(),
+            authorInWorld: draft.authorInWorld.trim(),
+            contentText: page.chronicle?.contentText ?? "",
+          },
+        },
+        page,
+        (data, base) =>
+          entityService.update(page.id, data, {
+            base,
+            ask: true,
+            origin: "book",
+            also: (tx) => {
+              removeRelations(tx, removed);
+              addRelations(tx, { id: page.id, type: page.type, name }, added);
+            },
+          })
+      );
+      if (diff?.after.name) await syncNames(page.id, String(diff.after.name));
+      return diff;
     },
-    onSuccess: async () => {
+    onSuccess: async (diff, { page }) => {
       await refresh();
-      toast.success("Pagina salvata");
+      toast.success(
+        "Pagina salvata",
+        diff
+          ? {
+              action: {
+                label: "Annulla",
+                onClick: () =>
+                  restore.mutate({ id: page.id, values: diff.before }),
+              },
+              duration: 10_000,
+            }
+          : undefined
+      );
     },
     onError: (error: Error) =>
       toast.error("Pagina non salvata", { description: error.message }),
@@ -333,8 +365,9 @@ export function usePageMutations() {
 
   /** Porta la pagina in un altro punto del libro. */
   const move = useMutation({
-    mutationFn: async ({ page, slot }: { page: Entity; slot: Slot }) => {
+    mutationFn: async ({ page, slot }: { page: Entity; slot: BookSlot }) => {
       const batch = writeBatch(db);
+      await placeInChapter(batch, page.id, slot.chapterId);
       batch.update(entityRef(page.id), { pageOrder: positionIn(slot, Date.now()) });
       await settleInherited(batch, page.id);
       await batch.commit();

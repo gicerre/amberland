@@ -1,7 +1,7 @@
 "use client";
 
 import { Images, Loader2, ScrollText, ShieldAlert } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { ImageUpload } from "@/components/shared/image-upload";
@@ -176,15 +176,29 @@ export function EntityFormSheet({
   const [form, setForm] = useState<FormState>(() => buildInitialState(entity));
   const [section, setSection] = useState("scheda");
 
-  // Risincronizza il form all'apertura e quando arrivano i dati privati
+  // La copia da cui si parte: i dati che si ricaricano mentre si scrive non
+  // toccano il modulo, e al salvataggio dicono cosa è cambiato nel frattempo.
+  const base = useRef<Entity | null>(null);
+  const privateLoaded = useRef(false);
   useEffect(() => {
-    if (!open) return;
-    setSection("scheda");
-    setForm({
-      ...buildInitialState(entity),
-      masterNotes: privateData?.masterNotes ?? "",
-      secrets: privateData?.secrets ?? "",
-    });
+    if (!open) {
+      base.current = null;
+      privateLoaded.current = false;
+      return;
+    }
+    if (!base.current) {
+      base.current = entity;
+      setSection("scheda");
+      setForm(buildInitialState(entity));
+    }
+    if (privateData && !privateLoaded.current) {
+      privateLoaded.current = true;
+      setForm((current) => ({
+        ...current,
+        masterNotes: current.masterNotes || privateData.masterNotes,
+        secrets: current.secrets || privateData.secrets,
+      }));
+    }
   }, [open, entity, privateData]);
 
   const patch = (partial: Partial<FormState>) =>
@@ -213,9 +227,18 @@ export function EntityFormSheet({
     };
     update.mutate(
       {
-        entity,
+        entity: base.current ?? entity,
         data,
-        privateData: { masterNotes: form.masterNotes, secrets: form.secrets },
+        ask: true,
+        // Finché i dati riservati non sono arrivati, non si riscrivono.
+        ...(privateLoaded.current
+          ? {
+              privateData: {
+                masterNotes: form.masterNotes,
+                secrets: form.secrets,
+              },
+            }
+          : {}),
       },
       { onSuccess: () => onOpenChange(false) }
     );

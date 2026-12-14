@@ -10,6 +10,7 @@ import type { Entity } from "@/types/entities";
 
 import { useEntityMutations } from "../data";
 import { QUEST_STATUS_BADGES, QUEST_STATUS_OPTIONS } from "../registry";
+import { questStatusFields } from "../status";
 import { QuestStatusIcon } from "./quest-status-icon";
 
 /** Formatta una data (stringa ISO o Timestamp Firestore) in IT. */
@@ -50,20 +51,7 @@ export function QuestStatusBar({ entity }: { entity: Entity }) {
 
   const setStatus = (status: string) => {
     if (status === current || update.isPending) return;
-    const nowIso = new Date().toISOString();
-    const fields: Entity["fields"] = { ...entity.fields, status };
-    // Data di presa in carico: alla prima attivazione.
-    if (status === "ACTIVE" && !entity.fields.startedAt) {
-      fields.startedAt = nowIso;
-    }
-    // Data di fine: completamento o fallimento.
-    if (status === "COMPLETED" || status === "FAILED") {
-      fields.completedAt = nowIso;
-    }
-    // Riapertura: azzera la data di fine.
-    if (status === "AVAILABLE" || status === "ACTIVE") {
-      fields.completedAt = "";
-    }
+    const fields = questStatusFields(entity.fields, status);
     update.mutate(
       { entity, data: { fields } },
       {

@@ -1,12 +1,9 @@
 "use client";
 
-import { Loader2, X } from "lucide-react";
 import dynamic from "next/dynamic";
-import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import {
   extractMentionIds,
   type RichTextValue,
@@ -15,7 +12,9 @@ import { useAllEntities } from "@/features/entities/data";
 import type { Entity, RichText } from "@/types/entities";
 
 import { usePageLinks, usePageMutations } from "../data";
-import type { Slot } from "../order";
+import type { BookSlot } from "../sheets";
+import { FormBar, TitleField } from "./form-parts";
+import { ImageField } from "./image-field";
 import { PageLinks, type PageLink } from "./page-links";
 
 const PageEditor = dynamic(
@@ -23,39 +22,19 @@ const PageEditor = dynamic(
   { ssr: false, loading: () => <div className="min-h-64" /> }
 );
 
-/** Avvisa prima di lasciare la pagina con testo non salvato. */
-function useUnsavedGuard(dirty: boolean) {
-  useEffect(() => {
-    if (!dirty) return;
-    const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
-    const onClick = (event: MouseEvent) => {
-      const anchor =
-        event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (!anchor || anchor.getAttribute("target") === "_blank") return;
-      if (window.confirm("La pagina non è salvata. Vuoi uscire lo stesso?")) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    window.addEventListener("beforeunload", onUnload);
-    document.addEventListener("click", onClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", onUnload);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [dirty]);
-}
-
 /** Il foglio in scrittura: una pagina nuova (`page` null) o una esistente. */
 export function PageForm({
-  page,
+  page: latest,
   slot,
   onClose,
 }: {
   page: Entity | null;
   /** Dove nasce la pagina nuova; ignorata in modifica. */
-  slot: Slot;
+  slot: BookSlot;
   onClose: () => void;
 }) {
+  // La copia di partenza: i dati che si ricaricano non toccano il foglio.
+  const [page] = useState(latest);
   const { data: entities } = useAllEntities();
   const { data: saved } = usePageLinks(page?.id);
   const { write, rewrite } = usePageMutations();
@@ -68,7 +47,7 @@ export function PageForm({
   const [added, setAdded] = useState<PageLink[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
-  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   // Le menzioni già presenti non vanno ricollegate: solo quelle nuove.
   const mentioned = useRef<Set<string> | null>(null);
@@ -77,7 +56,6 @@ export function PageForm({
   );
 
   const saving = write.isPending || rewrite.isPending;
-  useUnsavedGuard(dirty && !saving);
 
   const kept = (saved ?? []).filter(
     (link) => !link.relationId || !removed.includes(link.relationId)
@@ -144,55 +122,30 @@ export function PageForm({
       aria-label={page ? "Modifica della pagina" : "Pagina nuova"}
     >
       <header className="tome-heading">
-      <div className="tome-title">
-        <textarea
-          autoFocus={!page}
-          rows={1}
-          className="tome-field"
-          aria-label="Titolo della pagina"
-          placeholder="Titolo della pagina"
-          value={name}
-          onChange={(event) =>
-            edit(setName)(event.target.value.replace(/\n/g, " "))
-          }
-        />
-      </div>
-      <div className="tome-subtitle mt-2">
-        <textarea
-          rows={1}
-          className="tome-field"
-          aria-label="Sottotitolo, facoltativo"
-          placeholder="Sottotitolo (facoltativo)"
-          value={subtitle}
-          onChange={(event) =>
-            edit(setSubtitle)(event.target.value.replace(/\n/g, " "))
-          }
-        />
-      </div>
+        <TitleField value={name} label="Titolo della pagina" onChange={edit(setName)} />
+        <div className="tome-subtitle mt-2">
+          <textarea
+            rows={1}
+            className="tome-field"
+            aria-label="Sottotitolo, facoltativo"
+            placeholder="Sottotitolo (facoltativo)"
+            value={subtitle}
+            onChange={(event) =>
+              edit(setSubtitle)(event.target.value.replace(/\n/g, " "))
+            }
+          />
+        </div>
         <div className="tome-rule" aria-hidden />
       </header>
 
       <div className="tome-body" data-margin="true">
         <div className="tome-prose-column">
-          {imageUrl && (
-            <div className="mb-6">
-              <Image
-                src={imageUrl}
-                alt=""
-                width={1280}
-                height={800}
-                className="mx-auto h-auto max-h-[28rem] w-auto max-w-full"
-              />
-              <button
-                type="button"
-                className="tome-action"
-                onClick={() => edit(setImageUrl)("")}
-              >
-                <X className="size-4" />
-                Togli l&rsquo;illustrazione
-              </button>
-            </div>
-          )}
+          <ImageField
+            value={imageUrl}
+            folder="chronicle"
+            onChange={edit(setImageUrl)}
+            onBusy={setUploading}
+          />
           <PageEditor
             value={page?.description as RichTextValue}
             entities={entities ?? []}
@@ -217,33 +170,13 @@ export function PageForm({
         />
       </div>
 
-      <div className="tome-bar tome-bar-bottom">
-        <button
-          type="button"
-          className="tome-action"
-          disabled={saving}
-          onClick={() => (dirty ? setConfirmLeave(true) : onClose())}
-        >
-          Annulla
-        </button>
-        <button
-          type="button"
-          className="tome-action tome-action-primary"
-          disabled={saving}
-          onClick={save}
-        >
-          {saving && <Loader2 className="size-4 animate-spin" />}
-          Salva la pagina
-        </button>
-      </div>
-
-      <ConfirmDialog
-        open={confirmLeave}
-        onOpenChange={setConfirmLeave}
-        title="Lasciare la pagina senza salvare?"
-        description="Quello che hai scritto da quando l'hai aperta andrà perso."
-        confirmLabel="Esci senza salvare"
-        onConfirm={onClose}
+      <FormBar
+        dirty={dirty}
+        saving={saving}
+        disabled={uploading}
+        saveLabel="Salva la pagina"
+        onSave={save}
+        onClose={onClose}
       />
     </article>
   );

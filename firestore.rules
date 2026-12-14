@@ -287,6 +287,46 @@ service cloud.firestore {
       allow update, delete: if isMaster();
     }
 
+    // ---------- Versioni del contenuto ----------
+    // Una modifica a una voce, a una pagina o a una nota: si aggiunge e non
+    // si cambia più. I testi precedenti possono contenere segreti, quindi li
+    // leggono solo il Master e il proprietario del contenuto.
+    match /versions/{versionId} {
+      allow read: if isMaster()
+        || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isContributor()
+        && request.resource.data.byId == request.auth.uid
+        && request.resource.data.targetId is string
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ---------- Cestino ----------
+    // Voci (solo Master) e note (anche dell'autore) eliminate.
+    match /trash/{entryId} {
+      allow read: if isMaster()
+        || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isMaster()
+        || (
+          isContributor()
+          && request.resource.data.kind == 'note'
+          && request.resource.data.ownerId == request.auth.uid
+          && request.resource.data.byId == request.auth.uid
+        );
+      allow update: if isMaster();
+      allow delete: if isMaster()
+        || (isContributor() && resource.data.ownerId == request.auth.uid);
+    }
+
+    // ---------- Capitoli del Libro delle Cronache ----------
+    // I giocatori interrogano solo i capitoli a loro visibili:
+    // where('visibility', 'in', ['PUBLIC', 'PARTY_ONLY']).
+    match /tome_chapters/{chapterId} {
+      allow read: if isMaster()
+        || (isSignedIn() && resource.data.visibility in ['PUBLIC', 'PARTY_ONLY']);
+      allow write: if isMaster();
+    }
+
     // ---------- Area personale: SOLO il proprietario ----------
     match /personal_areas/{userId} {
       allow read: if isSelf(userId);

@@ -2,7 +2,7 @@
 
 import { BookText, Link2, Loader2, Pencil, Trash2, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -80,8 +80,18 @@ export function NoteEditorDialog({
   // Collegamenti a entità (staged in creazione; in modifica si gestiscono dal dettaglio).
   const [links, setLinks] = useState<Entity[]>([]);
 
+  // La copia da cui si parte: una nota ricaricata mentre si scrive non deve
+  // toccare il modulo.
+  const opened = useRef(false);
+  const base = useRef(note);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      opened.current = false;
+      return;
+    }
+    if (opened.current) return;
+    opened.current = true;
+    base.current = note;
     setTitle(note?.title ?? "");
     setContent(note?.content ?? "");
     setVisibility(note?.visibility ?? defaultVisibility);
@@ -99,7 +109,12 @@ export function NoteEditorDialog({
     const done = { onSuccess: () => onOpenChange(false) };
     if (note) {
       update.mutate(
-        { note, title, content: payloadContent, visibility },
+        {
+          note: base.current ?? note,
+          title,
+          content: payloadContent,
+          visibility,
+        },
         done
       );
     } else {

@@ -13,7 +13,7 @@ import {
   Swords,
   User,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { useCelebration } from "@/components/shared/celebration";
@@ -42,6 +42,7 @@ import {
 } from "@/design-system";
 import { useAuth } from "@/features/auth/auth-provider";
 import {
+  entityService,
   useEntitiesByType,
   useEntityMutations,
   useEntityPrivate,
@@ -139,9 +140,32 @@ export function CharacterFormSheet({
   const patchSheet = (partial: Partial<CharacterSheet>) =>
     setSheet((current) => ({ ...current, ...partial }));
 
-  // Risincronizza all'apertura e quando arrivano i dati privati.
+  // La copia da cui si parte: i dati che si ricaricano mentre si scrive non
+  // toccano il modulo, e al salvataggio dicono cosa è cambiato nel frattempo.
+  const base = useRef<Entity | null>(null);
+  const privateLoaded = useRef(false);
+
+  // Riempie il modulo all'apertura e, una volta, con i dati riservati.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      base.current = null;
+      privateLoaded.current = false;
+      return;
+    }
+    const opening = !base.current;
+    const arriving = Boolean(privateData) && !privateLoaded.current;
+    if (arriving) privateLoaded.current = true;
+    if (!opening && !arriving) return;
+    if (!opening) {
+      // Il resto del modulo è già in mano a chi scrive.
+      setMasterNotes((current) => current || (privateData?.masterNotes ?? ""));
+      setSecrets((current) => current || (privateData?.secrets ?? ""));
+      setRace((current) => current || (privateData?.reservedRace ?? ""));
+      setKlass((current) => current || (privateData?.reservedClass ?? ""));
+      if (!isPC) setSheet(normalizeSheet(privateData?.reservedSheet));
+      return;
+    }
+    base.current = entity;
     setSection("identita");
     setName(entity.name);
     setDescription(entity.description);
@@ -193,8 +217,9 @@ export function CharacterFormSheet({
           ? 0
           : Number(level);
 
+    const start = base.current ?? entity;
     const fields: Record<string, FieldValue> = {
-      ...entity.fields,
+      ...start.fields,
       level: derivedLevel,
       alignment,
       partyMember,
@@ -225,7 +250,7 @@ export function CharacterFormSheet({
     if (isPC && hasSheet) data.sheet = sheet;
 
     // Auto-evento: passaggio di livello.
-    const previousLevel = Number(entity.fields.level ?? 0);
+    const previousLevel = Number(start.fields.level ?? 0);
     const isLevelUp = derivedLevel > previousLevel;
     if (isLevelUp) {
       data.history = [
@@ -248,7 +273,7 @@ export function CharacterFormSheet({
 
     // Dati riservati: note/segreti + (NPC) scheda e razza/classe nascoste.
     let privatePayload: EntityPrivate | undefined;
-    if (isMaster) {
+    if (isMaster && privateLoaded.current) {
       privatePayload = { masterNotes, secrets };
       if (!isPC) {
         if (hasSheet) privatePayload.reservedSheet = sheet;
@@ -259,20 +284,19 @@ export function CharacterFormSheet({
 
     update.mutate(
       {
-        entity,
+        // Lo storico si aggiunge in coda a quello attuale: non è un conflitto.
+        entity: { ...start, history: entity.history },
         data,
+        ask: true,
         ...(privatePayload ? { privateData: privatePayload } : {}),
       },
       {
         onSuccess: () => {
           // PC: mantieni allineata la card pubblica (scheda OWNER_ONLY).
           if (isPC) {
-            void writePublicCard(entity.id, {
-              name: name.trim(),
-              imageUrl,
-              fields,
-              sheet: hasSheet ? sheet : undefined,
-            });
+            void entityService
+              .get(entity.id)
+              .then((saved) => saved && writePublicCard(entity.id, saved));
           }
           if (isLevelUp) {
             triggerCelebration({ type: "level-up", characterName: name.trim(), level: derivedLevel });
