@@ -14,6 +14,21 @@ import {
  * un'unica fonte di calcolo, mai duplicata nei componenti.
  * ============================================================ */
 
+/**
+ * Stato dei PF condiviso da vista del giocatore e striscia del Master
+ * (D-22): stesse soglie, stessi colori ovunque.
+ */
+export function hpStatus(currentHp: number, maxHp: number) {
+  // PF massimi non impostati: nessun allarme (non è un PG "a terra").
+  const unset = maxHp <= 0;
+  const pct = unset ? 0 : Math.max(0, Math.min(100, (currentHp / maxHp) * 100));
+  const low = !unset && pct <= 25;
+  const mid = !unset && pct > 25 && pct <= 50;
+  const down = !unset && currentHp <= 0;
+  const barColor = low ? "bg-crimson-bright" : mid ? "bg-ember-bright" : "bg-verdant-bright";
+  return { pct, low, mid, down, unset, barColor };
+}
+
 export function genId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()

@@ -41,7 +41,8 @@ import type { Entity } from "@/types/entities";
 export function PartyCharacters() {
   const { isMaster, user, canContribute } = useAuth();
   const { data: cards, isLoading } = usePartyPublicCards();
-  const { data: myCharacter } = useMyCharacter();
+  // Il pulsante porta al PG attivo; tutti i PG dell'utente sono "suoi" (D-20).
+  const { data: myCharacter, all: myCharacters } = useMyCharacter();
   // Solo il Master: tutti i PC (anche quelli fuori dal party).
   const { data: allCharacters } = useCharacters(isMaster);
   const [search, setSearch] = useState("");
@@ -137,7 +138,7 @@ export function PartyCharacters() {
             <PartyCharacterCard
               key={entry.id}
               entry={entry}
-              isMine={Boolean(user && myCharacter?.id === entry.id)}
+              isMine={Boolean(user && myCharacters.some((pc) => pc.id === entry.id))}
             />
           ))}
         </div>

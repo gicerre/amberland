@@ -3,12 +3,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   collectionGroup,
+  deleteField,
   doc,
   getDoc,
   getDocs,
   setDoc,
   where,
 } from "firebase/firestore";
+import { useMemo, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 
 import { useAuth } from "@/features/auth/auth-provider";
@@ -17,6 +19,7 @@ import {
   RELATIONS_KEY,
   entityService,
   useEntitiesByType,
+  useRelations,
   type EntityInput,
 } from "@/features/entities/data";
 import { COLLECTIONS } from "@/lib/constants";
@@ -255,7 +258,9 @@ function publicCardRef(entityId: string) {
 
 /** Deriva la card pubblica di un PC dai suoi dati (campi + scheda). */
 export function buildPublicCard(
-  source: Pick<Entity, "name" | "imageUrl" | "fields" | "sheet">
+  source: Pick<Entity, "name" | "imageUrl" | "fields" | "sheet">,
+  /** Nomi degli oggetti equipaggiati (da party_items); se assente, dalla scheda. */
+  equippedNames?: string[]
 ): EntityPublicCard {
   const sheet = source.sheet;
   const classes = sheet?.classes ?? [];
@@ -269,10 +274,12 @@ export function buildPublicCard(
   const level = classes.length
     ? classes.reduce((sum, c) => sum + (c.level || 0), 0)
     : Number(source.fields.level ?? 0);
-  const publicEquipment = (sheet?.equipment ?? [])
-    .filter((item) => item.equipped)
-    .map((item) => item.name)
-    .filter(Boolean);
+  const publicEquipment =
+    equippedNames ??
+    (sheet?.equipment ?? [])
+      .filter((item) => item.equipped)
+      .map((item) => item.name)
+      .filter(Boolean);
   // Compagno in evidenza (uno solo) mostrato accanto alla card del Party.
   const featured = (sheet?.companions ?? []).find(
     (companion) => companion.featured && companion.imageUrl
@@ -300,9 +307,15 @@ export function buildPublicCard(
 /** Scrive/aggiorna la card pubblica di un PC. */
 export async function writePublicCard(
   entityId: string,
-  source: Pick<Entity, "name" | "imageUrl" | "fields" | "sheet">
+  source: Pick<Entity, "name" | "imageUrl" | "fields" | "sheet">,
+  equippedNames?: string[]
 ) {
-  await setDoc(publicCardRef(entityId), buildPublicCard(source));
+  // In unione: data di nascita e avvenimenti li scrive `entityService`.
+  await setDoc(
+    publicCardRef(entityId),
+    { companion: deleteField(), ...buildPublicCard(source, equippedNames) },
+    { merge: true }
+  );
 }
 
 /* ----------------- Dati riservati (private/master) ----------------- */
@@ -340,10 +353,22 @@ export interface PartyCardEntry {
 
 /** Tutte le card pubbliche dei PC del party (collectionGroup). */
 export function usePartyPublicCards(enabled = true) {
+  return usePublicCards(enabled, onlyPartyMembers);
+}
+
+const onlyPartyMembers = (cards: PartyCardEntry[]) =>
+  cards.filter((entry) => entry.card.partyMember);
+
+/** Le card pubbliche di tutti i PC, anche fuori dal party. */
+export function usePublicCards(
+  enabled = true,
+  select?: (cards: PartyCardEntry[]) => PartyCardEntry[]
+) {
   const { role } = useAuth();
   return useQuery({
     queryKey: [ENTITIES_KEY, "partyCards"],
     enabled: enabled && role !== null,
+    select,
     queryFn: async (): Promise<PartyCardEntry[]> => {
       const snapshot = await getDocs(collectionGroup(db, "public"));
       return snapshot.docs
@@ -351,7 +376,7 @@ export function usePartyPublicCards(enabled = true) {
           id: document.ref.parent.parent!.id,
           card: document.data() as EntityPublicCard,
         }))
-        .filter((entry) => entry.card.kind === "PC" && entry.card.partyMember);
+        .filter((entry) => entry.card.kind === "PC");
     },
   });
 }
@@ -378,6 +403,31 @@ export function makeHistoryEntry(
 /** Tutti i personaggi leggibili (Master: tutti; Player: PLAYERS + propri). */
 export function useCharacters(enabled = true) {
   return useEntitiesByType("character", enabled);
+}
+
+/**
+ * PG del party con la scheda completa: la striscia del Tavolo di regia.
+ * SOLO per il Master (le Rules lo consentono comunque solo a lui per le
+ * voci non pubbliche). Interroga i soli membri del party, non tutti i
+ * personaggi, e si aggiorna ogni 30 s mentre la pagina è in primo piano.
+ */
+export function usePartyCharacters() {
+  const { isMaster } = useAuth();
+  return useQuery({
+    queryKey: [ENTITIES_KEY, "partyCharacters"],
+    enabled: isMaster,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    queryFn: async () =>
+      sortByName(
+        (
+          await entityService.list(
+            where("type", "==", "character"),
+            where("fields.partyMember", "==", true)
+          )
+        ).filter((entity) => entity.fields.kind === "PC")
+      ),
+  });
 }
 
 export interface PlayerOption {
@@ -427,15 +477,101 @@ export function useMyCharacters() {
   });
 }
 
-/** Il PC dell'utente corrente (uno per account); null se non esiste. */
+/* ── PG attivo (D-20) ──────────────────────────────────────────
+ * Chi ha più personaggi ne sceglie uno: topbar, Area Personale, Party e
+ * /pg seguono tutti lo stesso. La scelta resta sul dispositivo (nessun
+ * campo nello schema, nessun legame con una "campagna"). */
+
+const ACTIVE_PC_EVENT = "amberland:active-pc";
+
+function activePcKey(uid: string) {
+  return `amberland:active-pc:${uid}`;
+}
+
+function readActivePcId(uid: string | undefined): string | null {
+  if (!uid) return null;
+  try {
+    return localStorage.getItem(activePcKey(uid));
+  } catch {
+    return null;
+  }
+}
+
+function subscribeActivePc(onChange: () => void) {
+  window.addEventListener(ACTIVE_PC_EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(ACTIVE_PC_EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+/** Rende attivo un PG dell'utente (o azzera la scelta con null). */
+export function setActiveCharacterId(uid: string, id: string | null) {
+  try {
+    if (id) localStorage.setItem(activePcKey(uid), id);
+    else localStorage.removeItem(activePcKey(uid));
+  } catch {
+    /* storage non disponibile: la scelta vale finché la pagina resta aperta */
+  }
+  window.dispatchEvent(new Event(ACTIVE_PC_EVENT));
+}
+
+/**
+ * Il PG attivo dell'utente corrente: quello scelto, altrimenti il primo.
+ * null se non ne ha. `all` elenca tutti i suoi PG.
+ */
 export function useMyCharacter() {
+  const { user } = useAuth();
   const result = useMyCharacters();
-  return { ...result, data: result.data?.[0] ?? null };
+  const activeId = useSyncExternalStore(
+    subscribeActivePc,
+    () => readActivePcId(user?.uid),
+    () => null
+  );
+  const list = result.data ?? [];
+  const active = list.find((entity) => entity.id === activeId) ?? list[0] ?? null;
+  return { ...result, data: active, all: list };
+}
+
+/**
+ * Id delle entità collegate (relazioni) a un personaggio: è lo schema unico
+ * con cui le liste mettono in cima ciò che riguarda il PG (D-19, D-22).
+ */
+export function usePcLinkedIds(characterId: string | undefined): Set<string> {
+  const { data } = useRelations(characterId);
+  return useMemo(() => {
+    const ids = new Set<string>();
+    for (const relation of data ?? []) {
+      ids.add(relation.aId === characterId ? relation.bId : relation.aId);
+    }
+    return ids;
+  }, [data, characterId]);
 }
 
 /* ------------------------------------------------------------------ */
 /* Mutazioni specifiche dei personaggi                                */
 /* ------------------------------------------------------------------ */
+
+/** Ciò che cambia in un personaggio quando cambia il suo stato. */
+export function characterStatusPatch(
+  entity: Pick<Entity, "fields" | "history">,
+  status: CharacterStatus
+) {
+  const historyType: CharacterHistoryType =
+    status === "DEAD"
+      ? "DEATH"
+      : entity.fields.status === "DEAD"
+        ? "RESURRECTION"
+        : "STATUS";
+  return {
+    fields: { ...entity.fields, status, isDead: status === "DEAD" },
+    history: [
+      ...(entity.history ?? []),
+      makeHistoryEntry(historyType, HISTORY_TYPE_LABELS[historyType]),
+    ],
+  };
+}
 
 export function useCharacterMutations() {
   const queryClient = useQueryClient();
@@ -477,18 +613,7 @@ export function useCharacterMutations() {
     }) => {
       const previous = entity.fields.status as CharacterStatus | undefined;
       if (previous === status) return;
-      const isDead = status === "DEAD";
-      const wasDead = previous === "DEAD";
-      const historyType: CharacterHistoryType = isDead
-        ? "DEATH"
-        : wasDead
-          ? "RESURRECTION"
-          : "STATUS";
-      const history = [
-        ...(entity.history ?? []),
-        makeHistoryEntry(historyType, HISTORY_TYPE_LABELS[historyType]),
-      ];
-      const fields = { ...entity.fields, status, isDead };
+      const { fields, history } = characterStatusPatch(entity, status);
       await entityService.update(entity.id, { fields, history });
       // Mantiene allineata la card pubblica del PC.
       if (entity.fields.kind === "PC") {

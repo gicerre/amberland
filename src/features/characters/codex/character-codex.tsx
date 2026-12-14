@@ -43,6 +43,7 @@ import {
   useEntityMutations,
   useEntityPrivate,
 } from "@/features/entities/data";
+import { useItemMutations } from "@/features/items/data";
 import { NoteLinksPanel } from "@/features/party/diary/note-links-panel";
 import {
   CHARACTER_STATUSES,
@@ -54,7 +55,6 @@ import { CHARACTER_STATUS_LABELS, NPC_TYPE_LABELS } from "../constants";
 import { useCharacterMutations } from "../data";
 import { CharacterFormSheet } from "../components/character-form-sheet";
 import { CodexProvider, useCodex } from "./codex-context";
-import { CombatMode } from "./combat-mode";
 import { CodexDashboard } from "./dashboard";
 import { CodexInspector } from "./inspector";
 import { CodexNav, type CodexSection } from "./codex-nav";
@@ -103,10 +103,10 @@ function CodexScreen({
 
   const { remove, setVisibility } = useEntityMutations();
   const { setStatus, convertToFull, setPartyMember } = useCharacterMutations();
+  const { returnToBag } = useItemMutations();
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [combatOpen, setCombatOpen] = useState(false);
 
   const kind = (entity.fields.kind as CharacterKind) ?? "NPC";
   const isPC = kind === "PC";
@@ -182,12 +182,14 @@ function CodexScreen({
       )}
       {isPC && (
         <DropdownMenuItem
-          onSelect={() =>
-            setPartyMember.mutate({
-              entity,
-              member: entity.fields.partyMember !== true,
-            })
-          }
+          onSelect={() => {
+            const leaving = entity.fields.partyMember === true;
+            setPartyMember.mutate(
+              { entity, member: !leaving },
+              // Chi lascia il party riconsegna zaino e monete alla Borsa.
+              { onSuccess: () => leaving && returnToBag.mutate(entity.id) }
+            );
+          }}
         >
           <Users className="size-4" />
           {entity.fields.partyMember === true
@@ -209,11 +211,12 @@ function CodexScreen({
         <Button
           size="sm"
           variant="outline"
-          onClick={() => setCombatOpen(true)}
-          aria-label="Attiva modalità combattimento"
+          // Una sola vista da tavolo, con indirizzo stabile (D-17).
+          onClick={() => router.push(`/pg?pg=${entity.id}`)}
+          aria-label="Apri la vista da tavolo"
         >
           <Swords className="size-4" />
-          <span className="hidden sm:inline">Combattimento</span>
+          <span className="hidden sm:inline">Al tavolo</span>
         </Button>
       )}
       <Button size="sm" onClick={() => setEditOpen(true)}>
@@ -341,9 +344,6 @@ function CodexScreen({
       {/* ════ Superfici flottanti ════ */}
       <CodexInspector />
 
-      {canEdit && hasSheet && (
-        <CombatMode open={combatOpen} onOpenChange={setCombatOpen} />
-      )}
       {canEdit && (
         <CharacterFormSheet
           open={editOpen}
@@ -358,14 +358,16 @@ function CodexScreen({
           title={`Eliminare «${entity.name}»?`}
           description="Il personaggio e tutti i suoi collegamenti verranno rimossi per sempre dalle cronache."
           loading={remove.isPending}
-          onConfirm={() =>
+          onConfirm={async () => {
+            // Prima lo zaino torna nella Borsa: nessun oggetto orfano.
+            if (isPC) await returnToBag.mutateAsync(entity.id).catch(() => 0);
             remove.mutate(entity, {
               onSuccess: () => {
                 setDeleteOpen(false);
                 router.push("/personaggi");
               },
-            })
-          }
+            });
+          }}
         />
       )}
     </div>

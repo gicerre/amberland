@@ -64,7 +64,7 @@ export {
  * viene mostrata/normalizzata come testo semplice.
  * ============================================================ */
 
-function buildExtensions(
+export function buildExtensions(
   placeholder?: string,
   mentionSuggestion?: Omit<SuggestionOptions<Entity, MentionAttrs>, "editor">
 ) {

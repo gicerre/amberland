@@ -13,13 +13,13 @@ import {
   TomePanel,
   type StatItem,
 } from "@/design-system";
-import { WarTablePanel } from "@/features/battle/components/war-table-panel";
 import { QuickCreateDialog } from "@/features/entities/components/quick-create-dialog";
 import { useAllEntities, useEntityMutations } from "@/features/entities/data";
 import {
   ENTITY_REGISTRY,
   isHiddenFromPlayers,
   isLockedEntity,
+  readyToReveal,
 } from "@/features/entities/registry";
 import { cn } from "@/lib/utils";
 import { ENTITY_TYPES, type EntityType } from "@/types/entities";
@@ -51,21 +51,12 @@ export default function MasterPage() {
     return map;
   }, [entities]);
 
-  const byId = useMemo(
-    () => new Map((entities ?? []).map((e) => [e.id, e])),
-    [entities]
-  );
-
   const locked = useMemo(
     () => (entities ?? []).filter(isLockedEntity),
     [entities]
   );
 
-  const readyToReveal = locked.filter((e) => {
-    if (!e.unlockAfterId) return false;
-    const target = byId.get(e.unlockAfterId);
-    return target?.type === "quest" && target.fields.status === "COMPLETED";
-  });
+  const ready = useMemo(() => readyToReveal(entities ?? []), [entities]);
 
   const total = (entities ?? []).length;
   const hiddenCount = (entities ?? []).filter(isHiddenFromPlayers).length;
@@ -83,8 +74,8 @@ export default function MasterPage() {
     {
       icon: HandsIcon,
       label: "Pronte",
-      value: readyToReveal.length,
-      accent: readyToReveal.length > 0 ? "emerald" : "gold",
+      value: ready.length,
+      accent: ready.length > 0 ? "emerald" : "gold",
     },
   ];
 
@@ -92,8 +83,8 @@ export default function MasterPage() {
     <div className="space-y-7">
       {/* ───────── TARGA DELLO SCRITTOIO ───────── */}
       <DeskPlaque
-        eyebrow="Strumenti del narratore"
-        title="Tavolo da Guerra del Master"
+        eyebrow="Regia · Sala del Master"
+        title="Preparazione"
         subtitle="Da qui tessi le cronache: crea, collega e decidi cosa rivelare al party."
         actions={
           <div className="flex items-center gap-2">
@@ -114,11 +105,8 @@ export default function MasterPage() {
       {/* ───────── PANORAMICA DEL REGNO ───────── */}
       <StatGrid items={overview} />
 
-      {/* ───────── TAVOLO DI GUERRA ───────── */}
-      <WarTablePanel />
-
       {/* ───────── SEGRETI PRONTI ALLA RIVELAZIONE ───────── */}
-      {readyToReveal.length > 0 && (
+      {ready.length > 0 && (
         <TomePanel
           icon={Sparkles}
           eyebrow="Azione richiesta"
@@ -126,7 +114,7 @@ export default function MasterPage() {
           accent="amber"
         >
           <ul className="space-y-2">
-            {readyToReveal.map((entity) => {
+            {ready.map((entity) => {
               const config = ENTITY_REGISTRY[entity.type];
               const Icon = config.icon;
               return (
@@ -183,7 +171,7 @@ export default function MasterPage() {
           meta={`${hiddenCount} nascoste`}
         />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {ENTITY_TYPES.filter((type) => type !== "event").map((type) => {
+          {ENTITY_TYPES.map((type) => {
             const config = ENTITY_REGISTRY[type];
             const Icon = config.icon;
             return (

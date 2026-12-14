@@ -122,7 +122,8 @@ interface ImmersiveHeroProps {
 
 const HERO_HEIGHTS: Record<NonNullable<ImmersiveHeroProps["size"]>, string> = {
   full: "h-80 sm:h-[28rem] lg:h-[45rem]",
-  list: "h-56 sm:h-72 lg:h-96",
+  // Compatto (D-17): l'immagine dà il tono, il contenuto resta sopra la piega.
+  list: "h-40 sm:h-48 lg:h-60",
 };
 
 /**

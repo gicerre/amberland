@@ -331,8 +331,10 @@ export interface Entity {
   sheet?: CharacterSheet;
   /** Solo personaggi: timeline di progressione. */
   history?: CharacterHistoryEntry[];
-  /** Solo cronache: dati del Libro delle Cronache (vedi types/chronicles). */
+  /** Solo cronache: dati della pagina (vedi types/chronicles). */
   chronicle?: ChronicleData;
+  /** Solo cronache: posizione nel libro (vedi docs/CRONACHE.md). */
+  pageOrder?: number | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -377,6 +379,9 @@ export interface EntityPublicCard {
   ownerName: string;
   /** Compagno in evidenza, mostrato accanto alla card del Party. */
   companion?: { name: string; imageUrl: string };
+  /** Per le Cronache: nascita e avvenimenti del PG (entities/milestones). */
+  createdAt?: Timestamp | null;
+  milestones?: Record<string, unknown>;
 }
 
 /**

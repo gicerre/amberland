@@ -119,7 +119,7 @@ export function GlobalSearchDialog({
             label="Tutto"
             onClick={() => setTypeFilter(null)}
           />
-          {ENTITY_TYPES.filter((type) => type !== "event").map((type) => {
+          {ENTITY_TYPES.map((type) => {
             const config = ENTITY_REGISTRY[type];
             return (
               <TypeChip

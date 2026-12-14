@@ -18,18 +18,24 @@ export const COLLECTIONS = {
   bagItems: "bag_items",
   /** Cronologia movimenti della Borsa Conservante. */
   bagLog: "bag_log",
+  /** Oggetti posseduti dal party: Borsa Conservante + zaini dei PG. */
+  partyItems: "party_items",
+  /** Monete: "BAG" = tesoro del party, altrimenti id del PG. */
+  purses: "purses",
+  /** Cronologia di oggetti e denaro (append-only). */
+  itemLog: "item_log",
   /** Diario di Campagna: note condivise. */
   notes: "notes",
   /** Collegamenti bidirezionali nota ↔ entità. */
   noteLinks: "note_links",
   /** Cronologia operazioni sulle note. */
   noteLog: "note_log",
-  /** Cronologia operazioni sulle Cronache (pattern note_log). */
-  chronicleLog: "chronicle_log",
-  /** Campo di Battaglia: una battaglia per documento (+ sottocollezioni). */
-  battles: "battles",
-  /** Scontri preconfezionati riutilizzabili dal Master. */
-  battleTemplates: "battle_templates",
+  /** Cronologia del contenuto di voci, pagine e note (append-only). */
+  versions: "versions",
+  /** Voci e note eliminate, recuperabili. */
+  trash: "trash",
+  /** Capitoli e sezioni del Libro delle Cronache. */
+  tomeChapters: "tome_chapters",
 } as const;
 
 /**

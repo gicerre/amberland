@@ -7,6 +7,7 @@ import { useState } from "react";
 import { LightboxProvider } from "@/components/shared/lightbox";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/features/auth/auth-provider";
+import { ConflictHost } from "@/features/versions/conflict";
 
 /**
  * Provider globali dell'applicazione: React Query, autenticazione,
@@ -20,7 +21,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           queries: {
             staleTime: 60_000,
             retry: 1,
-            refetchOnWindowFocus: false,
+            // Al tavolo il telefono si blocca e si riapre di continuo: al
+            // ritorno sulla pagina i dati più vecchi di un minuto si
+            // ricaricano (D-3, D-18). Le query fresche non vengono toccate.
+            refetchOnWindowFocus: true,
           },
         },
       })
@@ -32,6 +36,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         <MotionConfig reducedMotion="user">
           <TooltipProvider delayDuration={200}>
             <LightboxProvider>{children}</LightboxProvider>
+            <ConflictHost />
           </TooltipProvider>
         </MotionConfig>
       </AuthProvider>

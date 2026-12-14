@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { where } from "firebase/firestore";
+import { doc, runTransaction, serverTimestamp, where } from "firebase/firestore";
 import { toast } from "sonner";
 
 import {
@@ -9,7 +9,19 @@ import {
   type RichTextValue,
 } from "@/components/shared/rich-text-utils";
 import { useAuth } from "@/features/auth/auth-provider";
+import { moveNoteToTrash, TRASH_KEY } from "@/features/trash/data";
+import { saveAskingOnConflict } from "@/features/versions/conflict";
+import type { ContentDiff } from "@/features/versions/content";
+import {
+  applyChanges,
+  changesFrom,
+  ConflictError,
+  findConflicts,
+  type Changes,
+} from "@/features/versions/merge";
+import { recordVersion } from "@/features/versions/record";
 import { COLLECTIONS } from "@/lib/constants";
+import { db } from "@/lib/firebase/client";
 import { createCrudService } from "@/lib/firebase/firestore";
 import { PLAYER_VISIBLE, type Entity, type Visibility } from "@/types/entities";
 import type {
@@ -19,6 +31,7 @@ import type {
   NoteLogAction,
   NoteLogEntry,
 } from "@/types/notes";
+import type { VersionOrigin } from "@/types/versions";
 
 type NoteInput = Omit<Note, "id" | "createdAt" | "updatedAt">;
 type NoteLinkInput = Omit<NoteLink, "id" | "createdAt" | "updatedAt">;
@@ -104,6 +117,16 @@ export function useNoteLinks(noteId: string | undefined) {
   });
 }
 
+/** Tutti i collegamenti fra note e voci del mondo. */
+export function useAllNoteLinks() {
+  const { role } = useAuth();
+  return useQuery({
+    queryKey: [NOTE_LINKS_KEY, "all"],
+    enabled: role !== null,
+    queryFn: () => noteLinkService.list(),
+  });
+}
+
 /** Cronologia di una nota. */
 export function useNoteLog(noteId: string | undefined) {
   return useQuery({
@@ -115,6 +138,38 @@ export function useNoteLog(noteId: string | undefined) {
 }
 
 /* --------------------------- Mutazioni ----------------------------- */
+
+/** Scrive i soli campi cambiati e conserva il testo di prima. */
+async function writeNote(
+  id: string,
+  decide: (current: Note) => Changes,
+  origin: VersionOrigin,
+  me: { id: string; name: string }
+): Promise<ContentDiff | null> {
+  const reference = doc(db, COLLECTIONS.notes, id);
+  return runTransaction(db, async (tx) => {
+    const snapshot = await tx.get(reference);
+    if (!snapshot.exists()) throw new Error("Questa nota non esiste più.");
+    const current = { ...snapshot.data(), id } as Note;
+    const changes = decide(current);
+    if (changes.size === 0) return null;
+    const next = applyChanges(current, changes);
+    tx.update(reference, {
+      ...Object.fromEntries(changes),
+      contentText: richTextToPlainText(next.content as RichTextValue),
+      lastEditedBy: me.id,
+      lastEditedByName: me.name,
+      updatedAt: serverTimestamp(),
+    });
+    return recordVersion(
+      tx,
+      { id, type: "note", ownerId: current.authorId },
+      current,
+      next,
+      origin
+    );
+  });
+}
 
 export function useNoteMutations() {
   const queryClient = useQueryClient();
@@ -194,42 +249,94 @@ export function useNoteMutations() {
       title,
       content,
       visibility,
+      origin = "sheet",
     }: {
+      /** La copia da cui è partito chi salva. */
       note: Note;
       title: string;
       content: NoteContent;
       visibility: Visibility;
+      origin?: VersionOrigin;
     }) => {
-      await noteService.update(note.id, {
-        title: title.trim(),
-        content,
-        contentText: richTextToPlainText(content as RichTextValue),
-        visibility,
-        lastEditedBy: me.id,
-        lastEditedByName: me.name,
-      });
+      const diff = await saveAskingOnConflict(
+        "note",
+        { title: title.trim(), content, visibility },
+        note,
+        (data, base) =>
+          writeNote(
+            note.id,
+            (current) => {
+              const changes = changesFrom(base, data);
+              const conflicts = findConflicts(current, base, changes);
+              if (conflicts.length > 0) {
+                throw new ConflictError(conflicts, changes);
+              }
+              return changes;
+            },
+            origin,
+            me
+          )
+      );
       await log(note.id, "EDIT");
       if (note.visibility !== visibility) {
         await log(note.id, "VISIBILITY", visibility);
       }
+      return diff;
     },
-    onSuccess: () => {
+    onSuccess: (diff, { note }) => {
       invalidate();
-      toast.success("Nota aggiornata");
+      toast.success(
+        "Nota aggiornata",
+        diff
+          ? {
+              action: {
+                label: "Annulla",
+                onClick: () =>
+                  restore.mutate({ id: note.id, values: diff.before }),
+              },
+              duration: 10_000,
+            }
+          : undefined
+      );
     },
     onError: (error: Error) =>
       toast.error("Aggiornamento non riuscito", { description: error.message }),
   });
 
-  const remove = useMutation({
-    mutationFn: async (note: Note) => {
-      const links = await noteLinkService.list(where("noteId", "==", note.id));
-      await Promise.all(links.map((link) => noteLinkService.remove(link.id)));
-      await noteService.remove(note.id);
-    },
+  /** Riporta i campi indicati ai valori di prima. */
+  const restore = useMutation({
+    mutationFn: ({
+      id,
+      values,
+    }: {
+      id: string;
+      values: Record<string, unknown>;
+    }) =>
+      writeNote(
+        id,
+        () =>
+          new Map(
+            Object.entries(values).map(([path, value]) => [path, value ?? ""])
+          ),
+        "restore",
+        me
+      ),
     onSuccess: () => {
       invalidate();
-      toast.success("Nota eliminata");
+      toast.success("Versione precedente ripristinata");
+    },
+    onError: (error: Error) =>
+      toast.error("Ripristino non riuscito", { description: error.message }),
+  });
+
+  const remove = useMutation({
+    mutationFn: (note: Note) => moveNoteToTrash(note.id),
+    onSuccess: () => {
+      invalidate();
+      void queryClient.invalidateQueries({ queryKey: [TRASH_KEY] });
+      toast.success("Nota spostata nel cestino", {
+        description: "Si può recuperare dal Libro delle Cronache.",
+      });
     },
     onError: (error: Error) =>
       toast.error("Eliminazione non riuscita", { description: error.message }),
@@ -330,5 +437,5 @@ export function useNoteMutations() {
     onError: () => undefined,
   });
 
-  return { create, update, remove, link, unlink, syncQuestEvent };
+  return { create, update, restore, remove, link, unlink, syncQuestEvent };
 }
