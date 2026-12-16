@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:graph": "tsx --test src/features/graph/engine/engine.test.ts",
     "seed:admin": "tsx scripts/create-admin.ts",
     "seed:users": "tsx scripts/seed-users.ts",
     "deploy:rules": "tsx scripts/deploy-rules.ts",
