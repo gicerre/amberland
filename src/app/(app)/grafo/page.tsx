@@ -1,17 +1,17 @@
 "use client";
 
-import { DeskPlaque } from "@/components/shared/desk-plaque";
-import { GraphView } from "@/features/entities/components/graph-view";
+import { Suspense } from "react";
 
+import { RelationshipMap } from "@/features/graph/components/relationship-map";
+
+/**
+ * Mappa delle Relazioni: area di lavoro a tutto schermo dentro la cornice
+ * dell'app. Parametri facoltativi: ?focus=<id entità>&mode=<modalità>.
+ */
 export default function GraphPage() {
   return (
-    <div>
-      <DeskPlaque
-        eyebrow="Tavolo cartografico"
-        title="La Ragnatela delle Cronache"
-        subtitle="Ogni nodo è un'entità, ogni filo un legame o un confine."
-      />
-      <GraphView />
-    </div>
+    <Suspense fallback={null}>
+      <RelationshipMap />
+    </Suspense>
   );
 }
